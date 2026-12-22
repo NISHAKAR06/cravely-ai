@@ -1,0 +1,331 @@
+import type {
+  CartState,
+  ChatMessage,
+  OrderPreview,
+  OrderRecord,
+  ToolTraceEntry,
+  UserProfile,
+} from './types';
+
+const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/+$/, '');
+
+export function getMcpEndpointUrl(): string {
+  if (API_BASE) {
+    return `${API_BASE}/mcp`;
+  }
+  if (typeof window !== 'undefined') {
+    return `${window.location.origin}/mcp`;
+  }
+  return '/mcp';
+}
+
+export interface ClientApiKeys {
+  geminiKey: string;
+  groqKey: string;
+  openrouterKey: string;
+  providerOrder: string;
+}
+
+const API_KEYS_STORAGE = 'twiggy_client_api_keys';
+
+export function loadClientApiKeys(): ClientApiKeys {
+  try {
+    const raw = localStorage.getItem(API_KEYS_STORAGE);
+    if (!raw) {
+      return {
+        geminiKey: '',
+        groqKey: '',
+        openrouterKey: '',
+        providerOrder: 'gemini,groq,openrouter',
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<ClientApiKeys>;
+    return {
+      geminiKey: parsed.geminiKey || '',
+      groqKey: parsed.groqKey || '',
+      openrouterKey: parsed.openrouterKey || '',
+      providerOrder: parsed.providerOrder || 'gemini,groq,openrouter',
+    };
+  } catch {
+    return {
+      geminiKey: '',
+      groqKey: '',
+      openrouterKey: '',
+      providerOrder: 'gemini,groq,openrouter',
+    };
+  }
+}
+
+export function saveClientApiKeys(keys: ClientApiKeys): void {
+  localStorage.setItem(API_KEYS_STORAGE, JSON.stringify(keys));
+}
+
+export function clearClientApiKeys(): void {
+  localStorage.removeItem(API_KEYS_STORAGE);
+}
+
+export function hasAnyClientApiKey(keys: ClientApiKeys): boolean {
+  return Boolean(keys.geminiKey.trim() || keys.groqKey.trim() || keys.openrouterKey.trim());
+}
+
+function headers(token?: string | null, apiKeys?: ClientApiKeys): HeadersInit {
+  const h: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) h['Authorization'] = `Bearer ${token}`;
+  if (apiKeys) {
+    if (apiKeys.geminiKey.trim()) h['X-Gemini-Api-Key'] = apiKeys.geminiKey.trim();
+    if (apiKeys.groqKey.trim()) h['X-Groq-Api-Key'] = apiKeys.groqKey.trim();
+    if (apiKeys.openrouterKey.trim()) h['X-OpenRouter-Api-Key'] = apiKeys.openrouterKey.trim();
+    if (apiKeys.providerOrder.trim()) h['X-LLM-Provider-Order'] = apiKeys.providerOrder.trim();
+  }
+  return h;
+}
+
+async function handleJson<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const body = await res.json();
+      message = body.message || body.detail || message;
+    } catch {
+      // ignore
+    }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function signup(payload: {
+  email: string;
+  password: string;
+  name: string;
+  city: string;
+  address_line: string;
+  diet: string;
+  allergens: string[];
+  default_budget_inr: number;
+}): Promise<{ token: string; user: UserProfile }> {
+  const res = await fetch(`${API_BASE}/api/v1/auth/signup`, {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify(payload),
+  });
+  return handleJson(res);
+}
+
+export async function login(
+  email: string,
+  password: string
+): Promise<{ token: string; user: UserProfile }> {
+  const res = await fetch(`${API_BASE}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify({ email, password }),
+  });
+  return handleJson(res);
+}
+
+export async function createDemoEvalToken(payload: {
+  diet: string;
+  allergens: string[];
+  city: string;
+  budget: number;
+}): Promise<{ token: string }> {
+  const res = await fetch(`${API_BASE}/api/eval/token`, {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify(payload),
+  });
+  return handleJson(res);
+}
+
+export async function getProfile(token: string): Promise<UserProfile> {
+  const res = await fetch(`${API_BASE}/api/v1/profile`, { headers: headers(token) });
+  return handleJson(res);
+}
+
+export async function updateProfile(
+  token: string,
+  payload: Partial<UserProfile>
+): Promise<UserProfile> {
+  const res = await fetch(`${API_BASE}/api/v1/profile`, {
+    method: 'PATCH',
+    headers: headers(token),
+    body: JSON.stringify(payload),
+  });
+  return handleJson(res);
+}
+
+export async function issueMcpToken(token: string): Promise<{ token: string }> {
+  const res = await fetch(`${API_BASE}/api/v1/profile/mcp-token`, {
+    method: 'POST',
+    headers: headers(token),
+  });
+  return handleJson(res);
+}
+
+export async function getCart(token: string): Promise<CartState> {
+  const res = await fetch(`${API_BASE}/api/v1/cart`, { headers: headers(token) });
+  return handleJson(res);
+}
+
+export async function updateCartQty(
+  token: string,
+  dishId: string,
+  quantity: number
+): Promise<CartState> {
+  const res = await fetch(`${API_BASE}/api/v1/cart/items/${dishId}`, {
+    method: 'PATCH',
+    headers: headers(token),
+    body: JSON.stringify({ quantity }),
+  });
+  return handleJson(res);
+}
+
+export async function previewOrder(
+  token: string,
+  acknowledgeHighValue = false
+): Promise<OrderPreview> {
+  const res = await fetch(`${API_BASE}/api/v1/orders/preview`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({ acknowledge_high_value: acknowledgeHighValue }),
+  });
+  return handleJson(res);
+}
+
+export async function placeOrder(
+  token: string,
+  confirmationId: string,
+  acknowledgeHighValue = false
+): Promise<OrderRecord> {
+  const res = await fetch(`${API_BASE}/api/v1/orders`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({
+      confirmation_id: confirmationId,
+      acknowledge_high_value: acknowledgeHighValue,
+    }),
+  });
+  return handleJson(res);
+}
+
+export async function listOrders(token: string): Promise<{ orders: OrderRecord[]; count: number }> {
+  const res = await fetch(`${API_BASE}/api/v1/orders`, { headers: headers(token) });
+  return handleJson(res);
+}
+
+export async function getConversationMessages(
+  token: string,
+  conversationId: string
+): Promise<{ messages: ChatMessage[] }> {
+  const res = await fetch(`${API_BASE}/api/v1/conversations/${conversationId}/messages`, {
+    headers: headers(token),
+  });
+  return handleJson(res);
+}
+
+export async function cancelOrder(token: string, orderId: string): Promise<OrderRecord> {
+  const res = await fetch(`${API_BASE}/api/v1/orders/${orderId}/cancel`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({ reason: 'Cancelled from web app' }),
+  });
+  return handleJson(res);
+}
+
+export async function tickSimulator(): Promise<void> {
+  await fetch(`${API_BASE}/api/v1/simulator/tick`, { method: 'POST' });
+}
+
+export function subscribeOrderStream(
+  token: string,
+  orderId: string,
+  onOrderUpdate: (order: OrderRecord) => void
+): () => void {
+  const url = `${API_BASE}/api/v1/orders/${orderId}/stream?token=${encodeURIComponent(token)}`;
+  const es = new EventSource(url);
+  es.addEventListener('status', (evt) => {
+    try {
+      const data = JSON.parse((evt as MessageEvent).data) as OrderRecord;
+      onOrderUpdate(data);
+    } catch {
+      // ignore malformed event
+    }
+  });
+  return () => es.close();
+}
+
+export async function streamChat(
+  token: string,
+  message: string,
+  conversationId: string | null,
+  callbacks: {
+    onMeta: (conversationId: string) => void;
+    onText: (delta: string) => void;
+    onToolStart: (entry: ToolTraceEntry) => void;
+    onToolResult: (entry: ToolTraceEntry) => void;
+    onCartUpdated: (cart: CartState) => void;
+    onServiceNotice?: (notice: { title: string; message: string; retryable?: boolean }) => void;
+    onDone: (meta: { provider: string; latency_ms: number; tool_calls_count: number }) => void;
+  },
+  apiKeys?: ClientApiKeys
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/chat`, {
+    method: 'POST',
+    headers: headers(token, apiKeys ?? loadClientApiKeys()),
+    body: JSON.stringify({ message, conversation_id: conversationId }),
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(`Chat stream failed (${res.status})`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const chunks = buffer.split('\n\n');
+    buffer = chunks.pop() || '';
+
+    for (const chunk of chunks) {
+      const lines = chunk.split('\n');
+      let eventName = 'message';
+      let dataStr = '';
+      for (const line of lines) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+      }
+      if (!dataStr) continue;
+      const data = JSON.parse(dataStr);
+      if (eventName === 'meta') callbacks.onMeta(data.conversation_id);
+      else if (eventName === 'text') callbacks.onText(data.delta || '');
+      else if (eventName === 'tool_start') {
+        callbacks.onToolStart({
+          id: data.id,
+          name: data.name,
+          arguments: data.arguments || {},
+          status: 'running',
+        });
+      } else if (eventName === 'tool_result') {
+        callbacks.onToolResult({
+          id: data.id,
+          name: data.name,
+          arguments: data.arguments || {},
+          result: data.result,
+          guardrail_blocked: data.guardrail_blocked,
+          latency_ms: data.latency_ms,
+          status: data.guardrail_blocked ? 'blocked' : 'done',
+        });
+      } else if (eventName === 'cart_updated') callbacks.onCartUpdated(data as CartState);
+      else if (eventName === 'service_notice') callbacks.onServiceNotice?.(data);
+      else if (eventName === 'done') callbacks.onDone(data);
+    }
+  }
+}
+
+export type { ChatMessage };
+
