@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import get_settings
 from app.core.confirmation import HashableCartLine, compute_cart_hash, compute_pricing
@@ -392,7 +393,14 @@ async def add_to_cart(
         )
 
     cart.updated_at = utcnow()
-    await session.commit()
+    try:
+        await session.commit()
+    except StaleDataError as exc:
+        await session.rollback()
+        raise ConflictError(
+            "Your cart changed concurrently (e.g. order was just placed). Please refresh.",
+            rule_code="CART_MODIFIED",
+        ) from exc
     session.expire_all()
     return await view_cart(session, user=user)
 
@@ -419,7 +427,14 @@ async def update_cart_item(
         target.unit_price_snapshot = target.dish.price
 
     cart.updated_at = utcnow()
-    await session.commit()
+    try:
+        await session.commit()
+    except StaleDataError as exc:
+        await session.rollback()
+        raise ConflictError(
+            "Your cart changed concurrently (e.g. order was just placed). Please refresh.",
+            rule_code="CART_MODIFIED",
+        ) from exc
     session.expire_all()
     return await view_cart(session, user=user)
 
@@ -430,7 +445,14 @@ async def clear_cart(session: AsyncSession, *, user: AuthenticatedUser) -> dict[
         await session.delete(item)
     cart.restaurant_id = None
     cart.updated_at = utcnow()
-    await session.commit()
+    try:
+        await session.commit()
+    except StaleDataError as exc:
+        await session.rollback()
+        raise ConflictError(
+            "Your cart changed concurrently (e.g. order was just placed). Please refresh.",
+            rule_code="CART_MODIFIED",
+        ) from exc
     session.expire_all()
     return await view_cart(session, user=user)
 
