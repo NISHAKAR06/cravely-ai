@@ -1,3 +1,9 @@
+---
+noteId: "8137eff0fe3311f193c08176fd34c530"
+tags: []
+
+---
+
 # Gemini Google Design System — Cravely AI · Twiggy Genie
 
 > Adapted from [Inspo](https://github.com/Nutlope/inspo) (`gemini-google-com`). Reference material for intentional light-mode design decisions: adapt, don't copy.
