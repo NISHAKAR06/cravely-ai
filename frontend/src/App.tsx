@@ -12,6 +12,7 @@ import {
   KeyRound,
   Loader2,
   LogOut,
+  Menu,
   Minus,
   PackageCheck,
   Plus,
@@ -27,36 +28,16 @@ import {
 } from 'lucide-react';
 import * as api from './api';
 import { ApiKeysModal } from './components/ApiKeysModal';
+import { BrandMark } from './components/BrandMark';
+import { Sidebar } from './components/layout/Sidebar';
+import { OrdersView } from './components/orders/OrdersView';
+import { ProfileView } from './components/profile/ProfileView';
+import { RestaurantsView } from './components/restaurants/RestaurantsView';
 import { SimpleMarkdown } from './components/SimpleMarkdown';
-
-/** Clean brand mark: serving cloche + subtle accent dot (Cravely AI · Twiggy Genie) */
-function BrandMark({ size = 'md' }: { size?: 'sm' | 'md' }) {
-  const cls = size === 'sm' ? 'h-7 w-7' : 'h-9 w-9';
-  return (
-    <div
-      className={`${cls} rounded-xl bg-gradient-to-br from-[#0d55d4] to-[#07327c] flex items-center justify-center shadow-sm shrink-0`}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        className={size === 'sm' ? 'h-4 w-4' : 'h-5 w-5'}
-        aria-hidden="true"
-      >
-        <path
-          d="M12 5.5v1.5M5.5 16.5a6.5 6.5 0 0 1 13 0M4 16.5h16M6.5 19h11"
-          stroke="#ffffff"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="12" cy="4.75" r="1.25" fill="#74a4e4" />
-      </svg>
-    </div>
-  );
-}
 import type {
   CartState,
   ChatMessage,
+  NavPage,
   OrderPreview,
   OrderRecord,
   ToolTraceEntry,
@@ -116,9 +97,13 @@ export default function App() {
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const announcedStatusesRef = useRef<Set<string>>(new Set());
+  // Only orders initiated from Genie Chat post live status cards inside the chat thread.
+  const chatOrderIdsRef = useRef<Set<string>>(new Set());
   const actionInFlightRef = useRef(false);
 
-  // Modals
+  // Modals & Navigation
+  const [activePage, setActivePage] = useState<NavPage>('chat');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showApiKeysModal, setShowApiKeysModal] = useState(false);
   const [clientApiKeys, setClientApiKeys] = useState<api.ClientApiKeys>(() =>
@@ -217,6 +202,8 @@ export default function App() {
   };
 
   const announceOrderStatusOnce = (order: OrderRecord) => {
+    // Only show status cards inside Genie Chat for orders placed via Chat
+    if (!chatOrderIdsRef.current.has(order.order_id)) return;
     const key = `${order.order_id}:${order.status}`;
     if (announcedStatusesRef.current.has(key)) return;
     announcedStatusesRef.current.add(key);
@@ -440,6 +427,7 @@ export default function App() {
     setMessages([]);
     setConversationId(null);
     announcedStatusesRef.current.clear();
+    chatOrderIdsRef.current.clear();
   };
 
   const sendMessage = async (text: string) => {
@@ -523,7 +511,13 @@ export default function App() {
       const [c, o] = await Promise.all([api.getCart(token), api.listOrders(token)]);
       setCart(c);
       setOrders(o.orders);
-      if (o.orders.length > 0) setActiveOrder(o.orders[0]);
+      if (o.orders.length > 0) {
+        const newest = o.orders[0];
+        if (!['DELIVERED', 'CANCELLED'].includes(newest.status)) {
+          chatOrderIdsRef.current.add(newest.order_id);
+        }
+        setActiveOrder(newest);
+      }
 
       // Safety net: never leave a completely blank assistant bubble
       setMessages((prev) =>
@@ -613,6 +607,10 @@ export default function App() {
     setCartBusy(true);
     try {
       const placed = await api.placeOrder(token, preview.confirmation_id, highValueAck);
+      // Only push status cards into Genie Chat if the user placed this order from the Chat view
+      if (activePage === 'chat') {
+        chatOrderIdsRef.current.add(placed.order_id);
+      }
       setActiveOrder(placed);
       setOrders((prev) => [placed, ...prev]);
       announceOrderStatusOnce(placed);
@@ -902,9 +900,19 @@ export default function App() {
   return (
     <div className="h-screen bg-white flex flex-col overflow-hidden">
       {/* Sticky Minimal Light Top Bar */}
-      <header className="h-16 border-b border-[#e0e3e7] bg-white/95 backdrop-blur-sm px-5 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          <BrandMark />
+      <header className="h-16 border-b border-[#e0e3e7] bg-white/95 backdrop-blur-sm px-4 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className="md:hidden p-2 rounded-full hover:bg-[#f0f4f9] text-[#5f6368] cursor-pointer"
+            aria-label="Open menu"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <div className="md:hidden">
+            <BrandMark size="sm" />
+          </div>
           <h1 className="text-[16px] font-semibold tracking-tight text-[#1f1f1f] leading-tight">
             Cravely AI <span className="font-normal text-[#5f6368]">· Twiggy Genie</span>
           </h1>
@@ -963,9 +971,60 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Split Workspace */}
+      {/* Main 3-Pane Workspace: Sidebar + Active View + Live Cart */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left: Spacious Conversational Canvas */}
+        <Sidebar
+          activePage={activePage}
+          onNavigate={(page) => setActivePage(page)}
+          onNewChat={() => {
+            localStorage.removeItem('twiggy_conversation_id');
+            localStorage.removeItem(CHAT_MESSAGES_KEY);
+            setMessages([]);
+            setConversationId(null);
+            setPreview(null);
+            setPreviewNotice(null);
+            setActivePage('chat');
+          }}
+          mobileOpen={mobileNavOpen}
+          onCloseMobile={() => setMobileNavOpen(false)}
+        />
+
+        {/* Center Pane: Modular Views OR Genie Chat */}
+        {activePage !== 'chat' && profile ? (
+          activePage === 'orders' ? (
+            <OrdersView
+              token={token}
+              orders={orders}
+              onOrderUpdated={(updated) => {
+                setActiveOrder(updated);
+                setOrders((prev) =>
+                  prev.map((o) => (o.order_id === updated.order_id ? updated : o))
+                );
+                announceOrderStatusOnce(updated);
+              }}
+            />
+          ) : activePage === 'profile' ? (
+            <ProfileView
+              token={token}
+              profile={profile}
+              onUpdated={(updated) => setProfile(updated)}
+            />
+          ) : (
+            <RestaurantsView
+              token={token}
+              profile={profile}
+              mode={activePage}
+              onCartUpdated={(updated) => {
+                setCart(updated);
+                setPreview(null);
+              }}
+              onOpenChat={(initialPrompt) => {
+                setActivePage('chat');
+                if (initialPrompt) sendMessage(initialPrompt);
+              }}
+            />
+          )
+        ) : (
         <main className="flex-1 flex flex-col min-w-0 bg-white">
           {errorBanner && (
             <div className="mx-6 mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-[#b3261e] flex items-center justify-between">
@@ -1236,6 +1295,7 @@ export default function App() {
             </p>
           </form>
         </main>
+        )}
 
         {/* Right: Clean Minimal Utility Panel (Live Cart & Order Tracker) */}
         <aside className="w-[360px] border-l border-[#e0e3e7] bg-[#f8fafd] flex flex-col overflow-y-auto p-4 gap-4 shrink-0">
@@ -1405,9 +1465,9 @@ export default function App() {
                   <Truck className="h-4 w-4 text-[#0d55d4]" />
                   Live Order
                 </h3>
-                {!['DELIVERED', 'CANCELLED'].includes(activeOrder.status) && (
+                {!['DELIVERED', 'CANCELLED'].includes(activeOrder.status) && token && (
                   <button
-                    onClick={() => api.tickSimulator()}
+                    onClick={() => api.tickSimulator(token)}
                     className="text-[11px] px-2.5 py-1 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-[#07327c] font-medium cursor-pointer"
                     title="Advance simulator one step"
                   >
@@ -1480,9 +1540,14 @@ export default function App() {
                 <button
                   key={o.order_id}
                   onClick={() => setActiveOrder(o)}
-                  className="w-full flex items-center justify-between text-left text-xs px-3 py-2 rounded-xl hover:bg-[#f0f4f9] transition cursor-pointer"
+                  className="w-full flex items-center justify-between gap-2 text-left text-xs px-3 py-2 rounded-xl hover:bg-[#f0f4f9] transition cursor-pointer"
                 >
-                  <span className="text-[#1f1f1f] truncate">{o.restaurant_name}</span>
+                  <span className="text-[#1f1f1f] truncate">
+                    {o.restaurant_name}{' '}
+                    <span className="font-mono text-[10px] text-[#828485]">
+                      {shortIdLabel(o.order_id, 'ord_')}
+                    </span>
+                  </span>
                   <span className="text-[#5f6368] font-medium shrink-0">₹{o.total_inr}</span>
                 </button>
               ))}

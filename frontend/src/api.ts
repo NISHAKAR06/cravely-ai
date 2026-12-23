@@ -1,8 +1,10 @@
 import type {
   CartState,
   ChatMessage,
+  MenuResponse,
   OrderPreview,
   OrderRecord,
+  RestaurantSummary,
   ToolTraceEntry,
   UserProfile,
 } from './types';
@@ -233,26 +235,153 @@ export async function cancelOrder(token: string, orderId: string): Promise<Order
   return handleJson(res);
 }
 
-export async function tickSimulator(): Promise<void> {
-  await fetch(`${API_BASE}/api/v1/simulator/tick`, { method: 'POST' });
+export async function tickSimulator(token: string): Promise<void> {
+  await fetch(`${API_BASE}/api/v1/simulator/tick`, {
+    method: 'POST',
+    headers: headers(token),
+  });
 }
 
+// -----------------------------------------------------------------------------
+// Manual Food Discovery, Menu & Favourites APIs
+// -----------------------------------------------------------------------------
+export async function searchRestaurants(
+  token: string,
+  params: {
+    query?: string;
+    city?: string;
+    cuisine?: string;
+    max_price?: number;
+    min_rating?: number;
+    max_eta_minutes?: number;
+    include_closed?: boolean;
+    limit?: number;
+  } = {}
+): Promise<{ restaurants: RestaurantSummary[]; count: number }> {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== '' && v !== null) qs.set(k, String(v));
+  });
+  const res = await fetch(`${API_BASE}/api/v1/restaurants?${qs.toString()}`, {
+    headers: headers(token),
+  });
+  return handleJson(res);
+}
+
+export async function getRestaurantMenu(
+  token: string,
+  restaurantId: string,
+  params: { query?: string; only_safe?: boolean } = {}
+): Promise<MenuResponse> {
+  const qs = new URLSearchParams();
+  if (params.query) qs.set('query', params.query);
+  if (params.only_safe) qs.set('only_safe', 'true');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/api/v1/restaurants/${restaurantId}/menu${suffix}`, {
+    headers: headers(token),
+  });
+  return handleJson(res);
+}
+
+export async function addCartItem(
+  token: string,
+  dishId: string,
+  quantity = 1,
+  replaceIfDifferent = false
+): Promise<CartState> {
+  const res = await fetch(`${API_BASE}/api/v1/cart/items`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({
+      dish_id: dishId,
+      quantity,
+      replace_cart_if_different_restaurant: replaceIfDifferent,
+    }),
+  });
+  return handleJson(res);
+}
+
+export async function listFavourites(
+  token: string
+): Promise<{ favourites: RestaurantSummary[]; count: number }> {
+  const res = await fetch(`${API_BASE}/api/v1/favourites`, { headers: headers(token) });
+  return handleJson(res);
+}
+
+export async function addFavourite(token: string, restaurantId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/favourites/${restaurantId}`, {
+    method: 'POST',
+    headers: headers(token),
+  });
+  await handleJson(res);
+}
+
+export async function removeFavourite(token: string, restaurantId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/favourites/${restaurantId}`, {
+    method: 'DELETE',
+    headers: headers(token),
+  });
+  await handleJson(res);
+}
+
+/**
+ * Phase 8 Hardened SSE: Uses authenticated fetch() with `Authorization: Bearer`
+ * header instead of EventSource(?token=...) so long-lived bearer credentials
+ * NEVER appear in URL query strings, browser history, or proxy access logs.
+ */
 export function subscribeOrderStream(
   token: string,
   orderId: string,
   onOrderUpdate: (order: OrderRecord) => void
 ): () => void {
-  const url = `${API_BASE}/api/v1/orders/${orderId}/stream?token=${encodeURIComponent(token)}`;
-  const es = new EventSource(url);
-  es.addEventListener('status', (evt) => {
+  const controller = new AbortController();
+
+  (async () => {
     try {
-      const data = JSON.parse((evt as MessageEvent).data) as OrderRecord;
-      onOrderUpdate(data);
+      const res = await fetch(`${API_BASE}/api/v1/orders/${orderId}/stream`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'text/event-stream',
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) return;
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (!controller.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() || '';
+        for (const chunk of chunks) {
+          const lines = chunk.split('\n');
+          let eventName = 'message';
+          let dataStr = '';
+          for (const line of lines) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+          }
+          if (eventName === 'status' && dataStr) {
+            try {
+              onOrderUpdate(JSON.parse(dataStr) as OrderRecord);
+            } catch {
+              // ignore malformed SSE chunk
+            }
+          }
+        }
+      }
     } catch {
-      // ignore malformed event
+      // Abort or transient disconnect — caller cleans up on unmount/status change
     }
-  });
-  return () => es.close();
+  })();
+
+  return () => controller.abort();
 }
 
 export async function streamChat(

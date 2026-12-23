@@ -1,3 +1,55 @@
+export type NavPage =
+  | 'chat'
+  | 'home'
+  | 'restaurants'
+  | 'orders'
+  | 'favourites'
+  | 'profile';
+
+export interface RestaurantSummary {
+  id: string;
+  name: string;
+  city: string;
+  cuisine: string;
+  description_plain?: string;
+  rating: number;
+  open_hours: string;
+  is_open: boolean;
+  price_band: number;
+  distance_km?: number;
+  travel_minutes?: number;
+  eta_minutes: number;
+  safe_dish_count?: number;
+  min_dish_price?: number | null;
+}
+
+export interface DishSummary {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  veg_type: 'veg' | 'egg' | 'nonveg' | string;
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  price: number;
+  prep_minutes: number;
+  eta_minutes: number;
+  rating: number;
+  is_available: boolean;
+  is_safe_for_user: boolean;
+  blocked_reasons: string[];
+}
+
+export interface MenuResponse {
+  restaurant: RestaurantSummary;
+  user_safety_profile: {
+    diet: string;
+    allergens: string[];
+    default_budget_inr: number;
+  };
+  dishes: DishSummary[];
+}
+
 export interface UserProfile {
   user_id: string;
   email: string;
