@@ -325,3 +325,22 @@ class ChatMessage(Base):
 
     conversation: Mapped[ChatConversation] = relationship(back_populates="messages")
 
+
+class Favourite(Base):
+    """User-saved favourite restaurants (powers Favourites page)."""
+
+    __tablename__ = "favourites"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("fav"))
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    restaurant_id: Mapped[str] = mapped_column(
+        String(16), ForeignKey("restaurants.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    restaurant: Mapped[Restaurant] = relationship()
+
+    __table_args__ = (UniqueConstraint("user_id", "restaurant_id", name="uq_user_fav_rest"),)
+
