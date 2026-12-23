@@ -16,6 +16,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --group dev
+      - run: uv run mypy app
+      - name: Verify Alembic migration upgrade & downgrade
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///./_ci_alembic.db
+        run: |
+          uv run alembic upgrade head
+          uv run alembic downgrade base
+          rm -f _ci_alembic.db
       - run: uv run pytest -v
 
   frontend:
@@ -28,6 +36,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - run: npm ci
       - run: npm run build
-

@@ -167,6 +167,45 @@ def test_eta_and_cart_hash_integrity() -> None:
     assert grand == 1000 + tax
 
 
+def test_unknown_allergen_data_blocked_for_allergic_users() -> None:
+    # Unknown/missing allergen list (None) MUST NOT be treated as safe for allergic users
+    res = evaluate_dish_safety(
+        user_diet="veg",
+        user_allergens=["peanut"],
+        dish_veg_type="veg",
+        dish_jain_friendly=False,
+        dish_allergens=None,
+    )
+    assert not res.is_safe
+    assert "ALLERGEN_DATA_MISSING" in res.violated_rules
+
+    # Users with no allergies are unaffected
+    ok = evaluate_dish_safety(
+        user_diet="veg",
+        user_allergens=[],
+        dish_veg_type="veg",
+        dish_jain_friendly=False,
+        dish_allergens=None,
+    )
+    assert ok.is_safe
+
+
+def test_production_config_validation_fails_fast() -> None:
+    from app.config import Settings
+
+    bad = Settings(environment="production", secret_key="dev-only-short", cors_origins="*")
+    with pytest.raises(RuntimeError, match="Invalid production configuration"):
+        bad.validate_production_config()
+
+    good = Settings(
+        environment="production",
+        secret_key="a" * 48,
+        cors_origins="https://cravely.vercel.app",
+        database_url="postgresql+asyncpg://user:pass@host/db?ssl=require",
+    )
+    good.validate_production_config()
+
+
 def test_order_fsm_lifecycle_and_cancel_rules() -> None:
     assert next_lifecycle_status("PLACED") == "ACCEPTED"
     assert next_lifecycle_status("ACCEPTED") == "PREPARING"

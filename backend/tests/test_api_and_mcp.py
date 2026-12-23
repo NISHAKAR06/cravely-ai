@@ -175,10 +175,16 @@ async def test_commerce_guardrails_and_confirmation_flow(client: AsyncClient) ->
     idor = await client.get(f"/api/v1/orders/{order_id}", headers=h2)
     assert idor.status_code == 404
 
-    # Simulator tick advances PLACED -> ACCEPTED -> PREPARING -> cannot cancel
-    tick1 = await client.post("/api/v1/simulator/tick")
+    # Anonymous simulator tick MUST be rejected with 401 Unauthorized
+    unauth_tick = await client.post("/api/v1/simulator/tick")
+    assert unauth_tick.status_code == 401
+
+    # Authenticated simulator tick advances ONLY caller's orders: PLACED -> ACCEPTED -> PREPARING
+    tick1 = await client.post("/api/v1/simulator/tick", headers=headers)
+    assert tick1.status_code == 200
     assert tick1.json()["count"] == 1
-    tick2 = await client.post("/api/v1/simulator/tick")
+    tick2 = await client.post("/api/v1/simulator/tick", headers=headers)
+    assert tick2.status_code == 200
     assert tick2.json()["count"] == 1
     late_cancel = await client.post(
         f"/api/v1/orders/{order_id}/cancel", json={"reason": "changed mind"}, headers=headers
