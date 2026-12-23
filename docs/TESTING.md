@@ -1,0 +1,42 @@
+---
+noteId: "a4623490fed311f1a715c3d43e2daea2"
+tags: []
+
+---
+
+# TESTING.md — Verification & Quality Suites
+
+## Commands
+```bash
+# Backend static types
+cd backend && uv run mypy app
+
+# Alembic migration lifecycle
+cd backend && DATABASE_URL=sqlite+aiosqlite:///./_tmp.db uv run alembic upgrade head
+cd backend && DATABASE_URL=sqlite+aiosqlite:///./_tmp.db uv run alembic downgrade base
+
+# Backend unit, integration, security & concurrency tests
+cd backend && uv run pytest -v
+
+# Live Streamable HTTP hidden MCP trap suite (15 tests)
+cd backend && uv run python -m evals.test_hidden_mcp --base-url http://127.0.0.1:8000
+
+# Live M6 end-to-end agent evaluation (25 intents)
+cd backend && uv run python -m evals.run_evals --base-url http://127.0.0.1:8000 --limit 25
+
+# Frontend typecheck & production build
+cd frontend && npm run build
+```
+
+## Verified Results
+| Suite | Result |
+|---|---|
+| `mypy app` | `Success: no issues found in 25 source files` |
+| `alembic upgrade head` & `downgrade base` | `UPGRADE=0 DOWNGRADE=0` |
+| `pytest` (guardrails, API/MCP, concurrency, unknown allergen, prod config) | **23 / 23 PASSED** |
+| `evals/test_hidden_mcp.py` (live `/mcp` 15 traps) | **15 / 15 PASSED** |
+| `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED · 0 violations · avg 2.48 tool calls · `$0.03255`** |
+| `frontend npm run build` | Clean production bundle |
+
+## Remaining Automated Coverage Opportunity
+- Playwright E2E scripts in `frontend/` are recommended as the next QA addition once cloud deployment URLs are live.
