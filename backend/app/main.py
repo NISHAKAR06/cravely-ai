@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
+from collections import defaultdict, deque
 from collections.abc import AsyncGenerator
 
 import structlog
@@ -45,6 +47,7 @@ async def _order_simulator_loop(interval_seconds: int) -> None:
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
+    settings.validate_production_config()
     engine = init_engine(settings.normalized_database_url)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -78,9 +81,50 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "X-Simulator-Key",
+            "X-Gemini-Api-Key",
+            "X-Groq-Api-Key",
+            "X-OpenRouter-Api-Key",
+            "X-LLM-Provider-Order",
+            "Mcp-Session-Id",
+        ],
     )
+
+    # Lightweight per-IP sliding-window rate limiter on token & auth creation endpoints
+    _buckets: dict[str, deque[float]] = defaultdict(deque)
+
+    @app.middleware("http")
+    async def rate_limit_auth_and_eval(request: Request, call_next):
+        if settings.environment != "test" and request.method == "POST":
+            path = request.url.path
+            limit = 0
+            if path == "/api/eval/token":
+                limit = settings.eval_rate_limit_per_min
+            elif path in {"/api/v1/auth/login", "/api/v1/auth/signup"}:
+                limit = settings.auth_rate_limit_per_min
+            if limit > 0:
+                ip = request.client.host if request.client else "unknown"
+                key = f"{ip}:{path}"
+                now = time.monotonic()
+                q = _buckets[key]
+                while q and now - q[0] > 60.0:
+                    q.popleft()
+                if len(q) >= limit:
+                    return JSONResponse(
+                        status_code=429,
+                        content={
+                            "error": "RATE_LIMITED",
+                            "message": "Too many requests. Please wait a minute and try again.",
+                            "details": {"limit_per_min": limit},
+                        },
+                    )
+                q.append(now)
+        return await call_next(request)
 
     @app.exception_handler(DomainError)
     async def domain_error_handler(_request: Request, exc: DomainError) -> JSONResponse:

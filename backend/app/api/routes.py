@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.genie import stream_genie_turn
 from app.agent.llm import configured_providers
 from app.config import get_settings
-from app.core.errors import UnauthorizedError
+from app.core.errors import NotFoundError, UnauthorizedError
 from app.db.models import ChatConversation, ChatMessage
 from app.db.session import get_db, get_session_factory
 from app.schemas import (
@@ -193,6 +193,36 @@ async def get_preferences(
 
 
 # ------------------------------------------------------------------------------
+# Favourites
+# ------------------------------------------------------------------------------
+@router.get("/api/v1/favourites", tags=["Favourites"])
+async def get_favourites(
+    user: AuthenticatedUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    items = await commerce.list_favourites(session, user=user)
+    return {"favourites": items, "count": len(items)}
+
+
+@router.post("/api/v1/favourites/{restaurant_id}", tags=["Favourites"])
+async def save_favourite(
+    restaurant_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    return await commerce.add_favourite(session, user=user, restaurant_id=restaurant_id)
+
+
+@router.delete("/api/v1/favourites/{restaurant_id}", tags=["Favourites"])
+async def delete_favourite(
+    restaurant_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    return await commerce.remove_favourite(session, user=user, restaurant_id=restaurant_id)
+
+
+# ------------------------------------------------------------------------------
 # Commerce API (M2)
 # ------------------------------------------------------------------------------
 @router.get("/api/v1/restaurants", tags=["Commerce"])
@@ -353,8 +383,18 @@ async def stream_order_status(
     token: str | None = Query(default=None),
     authorization: Annotated[str | None, Header()] = None,
 ) -> StreamingResponse:
-    """G3: Push live order status transitions via Server-Sent Events (SSE)."""
-    raw_token = authorization or (f"Bearer {token}" if token else None)
+    """G3: Push live order status transitions via Server-Sent Events (SSE).
+
+    Prefers `Authorization: Bearer <token>` header. Query param `?token=` is
+    disabled in production so long-lived credentials never appear in URL logs.
+    """
+    settings = get_settings()
+    if authorization:
+        raw_token: str | None = authorization
+    elif token and settings.environment != "production":
+        raw_token = f"Bearer {token}"
+    else:
+        raise UnauthorizedError("Missing Authorization bearer token for order stream.")
     factory = get_session_factory()
     async with factory() as session:
         user = await auth_service.authenticate_bearer_token(session, raw_token)
@@ -384,10 +424,37 @@ async def stream_order_status(
 
 
 @router.post("/api/v1/simulator/tick", tags=["Simulator"])
-async def simulator_tick(session: AsyncSession = Depends(get_db)) -> dict:
-    """Manually advance all active orders one FSM step (useful for deterministic testing)."""
-    advanced = await commerce.advance_active_orders(session)
-    return {"advanced": advanced, "count": len(advanced)}
+async def simulator_tick(
+    session: AsyncSession = Depends(get_db),
+    authorization: Annotated[str | None, Header()] = None,
+    x_simulator_key: Annotated[str | None, Header(alias="X-Simulator-Key")] = None,
+) -> dict:
+    """Advance active orders one FSM step.
+
+    Security:
+    - Requires either a valid `X-Simulator-Key` (admin/global tick) OR
+      a valid `Authorization: Bearer <token>` (scoped strictly to caller's own orders).
+    - Anonymous callers are rejected with 401 Unauthorized.
+    """
+    import secrets
+
+    settings = get_settings()
+    if (
+        settings.simulator_api_key
+        and x_simulator_key
+        and secrets.compare_digest(x_simulator_key, settings.simulator_api_key)
+    ):
+        advanced = await commerce.advance_active_orders(session)
+        return {"advanced": advanced, "count": len(advanced)}
+
+    if authorization:
+        user = await auth_service.authenticate_bearer_token(session, authorization)
+        advanced = await commerce.advance_active_orders(session, user_id=user.user_id)
+        return {"advanced": advanced, "count": len(advanced)}
+
+    raise UnauthorizedError(
+        "Simulator tick requires Authorization bearer token or valid X-Simulator-Key."
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -468,7 +535,7 @@ async def get_conversation_messages(
         )
     )
     if res.scalar_one_or_none() is None:
-        raise UnauthorizedError("Conversation not found for this user.")
+        raise NotFoundError("Conversation not found for this user.", rule_code="CONVERSATION_NOT_FOUND")
 
     msgs = await session.execute(
         select(ChatMessage)

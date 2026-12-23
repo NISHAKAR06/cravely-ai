@@ -29,13 +29,13 @@ def compute_cart_hash(
     normalized_lines = sorted(
         [
             {
-                "dish_id": line.dish_id,
+                "dish_id": str(line.dish_id),
                 "quantity": int(line.quantity),
                 "unit_price_inr": int(line.unit_price_inr),
             }
             for line in lines
         ],
-        key=lambda x: x["dish_id"],
+        key=lambda x: str(x["dish_id"]),
     )
     payload = {
         "restaurant_id": restaurant_id,

@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     # Order lifecycle simulator
     simulator_enabled: bool = True
     simulator_interval_seconds: int = 20
+    simulator_api_key: str = ""
+
+    # Rate limits (per IP per minute)
+    eval_rate_limit_per_min: int = 120
+    auth_rate_limit_per_min: int = 30
 
     # Multi-LLM fallback chain
     llm_provider_order: str = "gemini,groq,openrouter"
@@ -92,6 +97,24 @@ class Settings(BaseSettings):
                 params.setdefault("ssl", "require")
             url = urlunparse(parsed._replace(query=urlencode(params)))
         return url
+
+    def validate_production_config(self) -> None:
+        """Fail fast at startup if production configuration is insecure or incomplete."""
+        if self.environment != "production":
+            return
+        errors: list[str] = []
+        if (
+            not self.secret_key
+            or self.secret_key.startswith("dev-only")
+            or len(self.secret_key) < 32
+        ):
+            errors.append("SECRET_KEY must be set to a strong secret (>= 32 chars) in production.")
+        if not self.cors_origin_list or "*" in self.cors_origin_list:
+            errors.append("CORS_ORIGINS must list explicit trusted origins (no '*') in production.")
+        if self.database_url.startswith("sqlite"):
+            errors.append("DATABASE_URL must point to PostgreSQL in production.")
+        if errors:
+            raise RuntimeError("Invalid production configuration: " + " | ".join(errors))
 
 
 @lru_cache

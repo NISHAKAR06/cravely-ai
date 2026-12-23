@@ -24,17 +24,19 @@ from app.db.models import Dish, Restaurant
 from app.db.session import Base, dispose_engine, get_engine, get_session_factory
 
 
-def _upsert_stmt(dialect_name: str, model: Any, rows: list[dict[str, Any]], update_cols: list[str]):
+def _upsert_stmt(
+    dialect_name: str, model: Any, rows: list[dict[str, Any]], update_cols: list[str]
+) -> Any:
     if dialect_name == "postgresql":
-        stmt = pg_insert(model).values(rows)
-        return stmt.on_conflict_do_update(
+        pg_stmt = pg_insert(model).values(rows)
+        return pg_stmt.on_conflict_do_update(
             index_elements=["id"],
-            set_={col: stmt.excluded[col] for col in update_cols},
+            set_={col: pg_stmt.excluded[col] for col in update_cols},
         )
-    stmt = sqlite_insert(model).values(rows)
-    return stmt.on_conflict_do_update(
+    sq_stmt = sqlite_insert(model).values(rows)
+    return sq_stmt.on_conflict_do_update(
         index_elements=["id"],
-        set_={col: stmt.excluded[col] for col in update_cols},
+        set_={col: sq_stmt.excluded[col] for col in update_cols},
     )
 
 

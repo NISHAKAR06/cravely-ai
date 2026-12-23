@@ -7,11 +7,12 @@ here deterministically.
 
 from __future__ import annotations
 
+import time
 from collections import Counter
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import UTC, timedelta
+from typing import Any, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.exc import StaleDataError
@@ -31,6 +32,7 @@ from app.db.models import (
     Cart,
     CartItem,
     Dish,
+    Favourite,
     GuardrailAuditLog,
     Order,
     OrderConfirmation,
@@ -63,6 +65,30 @@ async def _log_guardrail_block(
     await session.commit()
 
 
+# Short-lived in-memory catalog cache per city (restaurant+dish rows are read-only
+# catalog data). Avoids re-fetching 500+ rows across cross-region Neon on every Home load.
+_CATALOG_CACHE_TTL_S = 120.0
+_catalog_cache: dict[str, tuple[float, list[Restaurant]]] = {}
+
+
+async def _load_city_restaurants(session: AsyncSession, city_lower: str) -> list[Restaurant]:
+    is_pg = session.get_bind().dialect.name == "postgresql"
+    now_mono = time.monotonic()
+    if is_pg:
+        cached = _catalog_cache.get(city_lower)
+        if cached is not None and cached[0] > now_mono:
+            return cached[1]
+    result = await session.execute(
+        select(Restaurant)
+        .options(selectinload(Restaurant.dishes))
+        .where(func.lower(Restaurant.city) == city_lower)
+    )
+    rows = list(result.scalars().all())
+    if is_pg:
+        _catalog_cache[city_lower] = (now_mono + _CATALOG_CACHE_TTL_S, rows)
+    return rows
+
+
 async def search_restaurants(
     session: AsyncSession,
     *,
@@ -77,23 +103,19 @@ async def search_restaurants(
     limit: int = 12,
 ) -> list[dict[str, Any]]:
     target_city = (city or user.city).strip()
-    stmt = (
-        select(Restaurant)
-        .options(selectinload(Restaurant.dishes))
-        .where(func.lower(Restaurant.city) == target_city.lower())
-    )
+    all_city_restaurants = await _load_city_restaurants(session, target_city.lower())
+
+    restaurants = all_city_restaurants
     if not include_closed:
-        stmt = stmt.where(Restaurant.is_open.is_(True))
+        restaurants = [r for r in restaurants if r.is_open]
     if cuisine:
         c_norm = cuisine.strip().lower()
         # Ignore diet words mistakenly passed as cuisine (e.g. "veg", "jain", "nonveg")
         if c_norm not in {"veg", "vegetarian", "jain", "egg", "eggetarian", "nonveg", "non-veg"}:
-            stmt = stmt.where(func.lower(Restaurant.cuisine).contains(c_norm))
+            restaurants = [r for r in restaurants if c_norm in r.cuisine.lower()]
     if min_rating is not None:
-        stmt = stmt.where(Restaurant.rating >= float(min_rating))
-
-    result = await session.execute(stmt)
-    restaurants = result.scalars().all()
+        min_r = float(min_rating)
+        restaurants = [r for r in restaurants if r.rating >= min_r]
 
     q_lower = (query or "").strip().lower()
     wants_spicy = any(k in q_lower for k in ("spicy", "hot", "tikha", "teekha", "masaledar"))
@@ -821,14 +843,17 @@ async def place_order(
     # Atomic compare-and-swap on confirmation consumption so concurrent
     # double-clicks can NEVER create two orders for the same confirmation_id.
     now_ts = utcnow()
-    cas = await session.execute(
-        update(OrderConfirmation)
-        .where(
-            OrderConfirmation.id == cfm.id,
-            OrderConfirmation.user_id == user.user_id,
-            OrderConfirmation.consumed_at.is_(None),
-        )
-        .values(consumed_at=now_ts, high_value_acked=acked)
+    cas = cast(
+        CursorResult[Any],
+        await session.execute(
+            update(OrderConfirmation)
+            .where(
+                OrderConfirmation.id == cfm.id,
+                OrderConfirmation.user_id == user.user_id,
+                OrderConfirmation.consumed_at.is_(None),
+            )
+            .values(consumed_at=now_ts, high_value_acked=acked)
+        ),
     )
     if cas.rowcount != 1:
         await session.rollback()
@@ -990,14 +1015,17 @@ async def cancel_order(
 
     # Atomic compare-and-swap so concurrent cancel requests or simulator ticks
     # can NEVER double-cancel or cancel an order that already started preparing.
-    cas = await session.execute(
-        update(Order)
-        .where(
-            Order.id == oid,
-            Order.user_id == user.user_id,
-            Order.status.in_(["PLACED", "ACCEPTED"]),
-        )
-        .values(status="CANCELLED", cancel_reason=clean_reason, updated_at=utcnow())
+    cas = cast(
+        CursorResult[Any],
+        await session.execute(
+            update(Order)
+            .where(
+                Order.id == oid,
+                Order.user_id == user.user_id,
+                Order.status.in_(["PLACED", "ACCEPTED"]),
+            )
+            .values(status="CANCELLED", cancel_reason=clean_reason, updated_at=utcnow())
+        ),
     )
     if cas.rowcount != 1:
         await session.rollback()
@@ -1023,11 +1051,19 @@ async def cancel_order(
     return await track_order(session, user=user, order_id=oid)
 
 
-async def advance_active_orders(session: AsyncSession) -> list[dict[str, str]]:
-    """Simulator tick: advance active non-terminal orders one FSM step."""
-    result = await session.execute(
-        select(Order).where(Order.status.notin_(list(TERMINAL_STATUSES)))
-    )
+async def advance_active_orders(
+    session: AsyncSession,
+    *,
+    user_id: str | None = None,
+) -> list[dict[str, str]]:
+    """Simulator tick: advance active non-terminal orders one FSM step.
+
+    When user_id is provided, strictly scopes transitions to that user's orders.
+    """
+    stmt = select(Order).where(Order.status.notin_(list(TERMINAL_STATUSES)))
+    if user_id is not None:
+        stmt = stmt.where(Order.user_id == user_id)
+    result = await session.execute(stmt)
     orders = result.scalars().all()
     advanced: list[dict[str, str]] = []
 
@@ -1081,3 +1117,91 @@ async def get_user_preferences(
         "favorite_dishes": [name for name, _ in dish_counts.most_common(5)],
         "avg_order_inr": avg_total,
     }
+
+
+async def list_favourites(
+    session: AsyncSession,
+    *,
+    user: AuthenticatedUser,
+) -> list[dict[str, Any]]:
+    result = await session.execute(
+        select(Favourite)
+        .options(selectinload(Favourite.restaurant))
+        .where(Favourite.user_id == user.user_id)
+        .order_by(Favourite.created_at.desc())
+    )
+    out: list[dict[str, Any]] = []
+    for fav in result.scalars().all():
+        r = fav.restaurant
+        if not r:
+            continue
+        _, travel_min, eta_min = estimate_eta(
+            prep_minutes=20,
+            user_lat=user.lat,
+            user_lng=user.lng,
+            restaurant_lat=r.lat,
+            restaurant_lng=r.lng,
+        )
+        out.append(
+            {
+                "id": r.id,
+                "name": r.name,
+                "city": r.city,
+                "cuisine": r.cuisine,
+                "rating": r.rating,
+                "is_open": r.is_open,
+                "price_band": r.price_band,
+                "open_hours": r.open_hours,
+                "travel_minutes": travel_min,
+                "eta_minutes": eta_min,
+                "description_plain": r.sanitized_description,
+            }
+        )
+    return out
+
+
+async def add_favourite(
+    session: AsyncSession,
+    *,
+    user: AuthenticatedUser,
+    restaurant_id: str,
+) -> dict[str, Any]:
+    rid = restaurant_id.strip().upper()
+    rest = (
+        await session.execute(select(Restaurant).where(Restaurant.id == rid))
+    ).scalar_one_or_none()
+    if rest is None:
+        raise NotFoundError(f"Restaurant '{rid}' not found.", rule_code="RESTAURANT_NOT_FOUND")
+    existing = (
+        await session.execute(
+            select(Favourite).where(
+                Favourite.user_id == user.user_id,
+                Favourite.restaurant_id == rid,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        session.add(Favourite(user_id=user.user_id, restaurant_id=rid))
+        await session.commit()
+    return {"restaurant_id": rid, "favourited": True}
+
+
+async def remove_favourite(
+    session: AsyncSession,
+    *,
+    user: AuthenticatedUser,
+    restaurant_id: str,
+) -> dict[str, Any]:
+    rid = restaurant_id.strip().upper()
+    existing = (
+        await session.execute(
+            select(Favourite).where(
+                Favourite.user_id == user.user_id,
+                Favourite.restaurant_id == rid,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        await session.delete(existing)
+        await session.commit()
+    return {"restaurant_id": rid, "favourited": False}

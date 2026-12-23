@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import time
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 from uuid import uuid4
 
 from argon2 import PasswordHasher
@@ -21,6 +22,17 @@ from app.core.guardrails import normalize_allergens, normalize_diet
 from app.db.models import ApiToken, User, UserProfile, utcnow
 
 _hasher = PasswordHasher()
+
+# Short-lived TTL cache keyed strictly by SHA-256(token) (never raw token).
+# Eliminates ~1.2s remote DB round-trip per API call against cross-region Neon.
+_TOKEN_CACHE_TTL_S = 45.0
+_token_cache: dict[str, tuple[float, AuthenticatedUser]] = {}
+
+
+def invalidate_user_token_cache(user_id: str) -> None:
+    stale = [k for k, (_, u) in _token_cache.items() if u.user_id == user_id]
+    for k in stale:
+        _token_cache.pop(k, None)
 
 
 def hash_password(password: str) -> str:
@@ -219,6 +231,11 @@ async def authenticate_bearer_token(
         raise UnauthorizedError("Empty bearer token.")
 
     hashed = hash_token(token_value)
+    now_mono = time.monotonic()
+    cached = _token_cache.get(hashed)
+    if cached is not None and cached[0] > now_mono:
+        return cached[1]
+
     result = await session.execute(
         select(ApiToken)
         .options(selectinload(ApiToken.user).selectinload(User.profile))
@@ -226,17 +243,28 @@ async def authenticate_bearer_token(
     )
     record = result.scalar_one_or_none()
     if record is None or record.revoked_at is not None:
+        _token_cache.pop(hashed, None)
         raise UnauthorizedError("Invalid or revoked bearer token.")
 
     expires = record.expires_at
     if expires.tzinfo is None:
         expires = expires.replace(tzinfo=UTC)
     if expires <= utcnow():
+        _token_cache.pop(hashed, None)
         raise UnauthorizedError("Bearer token has expired.")
 
-    record.last_used_at = utcnow()
-    await session.commit()
-    return _to_auth_user(record.user)
+    # Only persist last_used_at if stale (>5 min) so read requests avoid an
+    # extra remote DB write + commit round-trip on every single API call.
+    now_ts = utcnow()
+    last_used = record.last_used_at
+    if last_used is not None and last_used.tzinfo is None:
+        last_used = last_used.replace(tzinfo=UTC)
+    if last_used is None or (now_ts - last_used).total_seconds() > 300:
+        record.last_used_at = now_ts
+        await session.commit()
+    auth_user = _to_auth_user(record.user)
+    _token_cache[hashed] = (now_mono + _TOKEN_CACHE_TTL_S, auth_user)
+    return auth_user
 
 
 async def update_user_profile(
@@ -280,5 +308,6 @@ async def update_user_profile(
 
     await session.commit()
     await session.refresh(profile)
+    invalidate_user_token_cache(user_id)
     return _to_auth_user(user)
 

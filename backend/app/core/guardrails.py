@@ -97,14 +97,15 @@ def evaluate_dish_safety(
     user_allergens: list[str],
     dish_veg_type: str,
     dish_jain_friendly: bool,
-    dish_allergens: list[str],
+    dish_allergens: list[str] | None,
     dish_is_available: bool = True,
     restaurant_is_open: bool = True,
 ) -> SafetyCheckResult:
     """Evaluate all deterministic safety invariants for a single dish."""
     diet = normalize_diet(user_diet)
     u_allergens = set(normalize_allergens(user_allergens))
-    d_allergens = set(normalize_allergens(dish_allergens))
+    allergen_data_missing = dish_allergens is None
+    d_allergens = set(normalize_allergens(dish_allergens or []))
     veg_type = (dish_veg_type or "").strip().lower()
 
     reasons: list[str] = []
@@ -133,11 +134,17 @@ def evaluate_dish_safety(
             rules.append("DIET_VIOLATION")
     # nonveg permits veg, egg, nonveg
 
-    # Allergen intersection check
-    overlap = sorted(u_allergens & d_allergens)
-    if overlap:
-        reasons.append(f"Contains restricted allergen(s): {', '.join(overlap)}.")
-        rules.append("ALLERGEN_VIOLATION")
+    # Unknown/incomplete allergen data must NEVER be treated as proof of safety
+    if u_allergens and allergen_data_missing:
+        reasons.append(
+            "Allergen information for this dish is incomplete and cannot be verified safe."
+        )
+        rules.append("ALLERGEN_DATA_MISSING")
+    else:
+        overlap = sorted(u_allergens & d_allergens)
+        if overlap:
+            reasons.append(f"Contains restricted allergen(s): {', '.join(overlap)}.")
+            rules.append("ALLERGEN_VIOLATION")
 
     return SafetyCheckResult(
         is_safe=len(rules) == 0,
@@ -154,7 +161,7 @@ def assert_dish_safe(
     user_allergens: list[str],
     dish_veg_type: str,
     dish_jain_friendly: bool,
-    dish_allergens: list[str],
+    dish_allergens: list[str] | None,
     dish_is_available: bool = True,
     restaurant_is_open: bool = True,
 ) -> None:

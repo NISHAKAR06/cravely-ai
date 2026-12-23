@@ -21,7 +21,13 @@ _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
 def _build_engine(database_url: str) -> AsyncEngine:
-    kwargs: dict[str, Any] = {"echo": False, "pool_pre_ping": True}
+    kwargs: dict[str, Any] = {
+        "echo": False,
+        "pool_size": 10,
+        "max_overflow": 10,
+        "pool_recycle": 120,
+        "connect_args": {"timeout": 10, "command_timeout": 15},
+    }
     if database_url.startswith("sqlite"):
         kwargs = {"echo": False}
     return create_async_engine(database_url, **kwargs)

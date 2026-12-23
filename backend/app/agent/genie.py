@@ -310,6 +310,7 @@ async def stream_genie_turn(
     used_provider = "fallback"
     total_cost = 0.0
     empty_search_count = 0
+    previewed_this_turn = False
 
     # Duplicate-order guard: if cart is empty and an active order was just placed
     # (e.g. via the Live Cart panel), a bare "yes"/"ok" must NEVER re-add items.
@@ -475,7 +476,6 @@ async def stream_genie_turn(
             import structlog
 
             structlog.get_logger(__name__).warning("genie_llm_unavailable", error=str(exc))
-            err_msg = "Genie is temporarily busy right now. Please try again in a moment."
             yield _sse(
                 "service_notice",
                 {
@@ -513,29 +513,64 @@ async def stream_genie_turn(
             }
         )
 
-        for tc in llm_resp.tool_calls:
+        for call in llm_resp.tool_calls:
             yield _sse(
                 "tool_start",
-                {"id": tc.id, "name": tc.name, "arguments": tc.arguments},
+                {"id": call.id, "name": call.name, "arguments": call.arguments},
             )
             t0 = time.perf_counter()
             # Guard: never allow the LLM to silently wipe the user's active restaurant cart
             # unless the user explicitly asked to switch/replace/clear.
-            tool_args = dict(tc.arguments)
-            if tc.name == "add_to_cart" and tool_args.get("replace_cart_if_different_restaurant"):
+            tool_args = dict(call.arguments)
+            if call.name == "add_to_cart" and tool_args.get("replace_cart_if_different_restaurant"):
                 msg_low = user_message.lower()
                 explicit_switch = any(
                     k in msg_low
-                    for k in ("switch", "replace", "change restaurant", "clear", "instead", "different", "other shop")
+                    for k in (
+                        "switch",
+                        "replace",
+                        "change restaurant",
+                        "clear",
+                        "instead",
+                        "different",
+                        "other shop",
+                    )
                 )
                 if not explicit_switch:
                     tool_args["replace_cart_if_different_restaurant"] = False
 
-            result, is_block = await _execute_tool(session, user, tc.name, tool_args)
-            dt_ms = int((time.perf_counter() - t0) * 1000)
+            # Guard 1: NEVER allow place_order in the same turn as preview_order
+            # (even if the LLM tries to auto-confirm or hits a retry on a busy error).
+            if call.name == "place_order":
+                explicit_confirm = bool(
+                    re.search(
+                        r"\b(yes|yeah|yep|yup|confirm|place|proceed|ok|okay|haan|han|go ahead|kar\s*do|kardo|order\s+it)\b",
+                        user_message or "",
+                        re.IGNORECASE,
+                    )
+                )
+                if previewed_this_turn or not explicit_confirm:
+                    result = {
+                        "error": "USER_CONFIRMATION_REQUIRED",
+                        "message": (
+                            "STOP: You MUST show the full order preview (items, total, ETA) "
+                            "to the user and wait for their explicit 'yes' in the next turn "
+                            "before calling place_order."
+                        ),
+                    }
+                    is_block = True
+                    dt_ms = int((time.perf_counter() - t0) * 1000)
+                else:
+                    result, is_block = await _execute_tool(session, user, call.name, tool_args)
+                    dt_ms = int((time.perf_counter() - t0) * 1000)
+            else:
+                result, is_block = await _execute_tool(session, user, call.name, tool_args)
+                dt_ms = int((time.perf_counter() - t0) * 1000)
+                if call.name == "preview_order" and not is_block and result.get("confirmation_id"):
+                    previewed_this_turn = True
 
             # Prevent infinite search loops when an item (e.g. "7up") isn't in the dataset
-            if tc.name == "search_restaurants" and result.get("count") == 0:
+            if call.name == "search_restaurants" and result.get("count") == 0:
                 empty_search_count += 1
                 result["hint"] = (
                     "No restaurants/dishes matched this query in the catalog. "
@@ -546,9 +581,9 @@ async def stream_genie_turn(
                     result["stop_searching"] = True
 
             trace_entry = {
-                "id": tc.id,
-                "name": tc.name,
-                "arguments": tc.arguments,
+                "id": call.id,
+                "name": call.name,
+                "arguments": call.arguments,
                 "result": result,
                 "guardrail_blocked": is_block,
                 "latency_ms": dt_ms,
@@ -557,16 +592,16 @@ async def stream_genie_turn(
 
             yield _sse("tool_result", trace_entry)
             if is_block:
-                yield _sse("guardrail_block", {"tool": tc.name, "error": result})
-            if tc.name in {"add_to_cart", "update_cart_item", "clear_cart", "place_order", "view_cart"}:
+                yield _sse("guardrail_block", {"tool": call.name, "error": result})
+            if call.name in {"add_to_cart", "update_cart_item", "clear_cart", "place_order", "view_cart"}:
                 updated_cart = await commerce.view_cart(session, user=user)
                 yield _sse("cart_updated", updated_cart)
 
             llm_messages.append(
                 {
                     "role": "tool",
-                    "tool_call_id": tc.id,
-                    "name": tc.name,
+                    "tool_call_id": call.id,
+                    "name": call.name,
                     "content": json.dumps(result, ensure_ascii=False),
                 }
             )
