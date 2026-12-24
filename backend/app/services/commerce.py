@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.config import get_settings
@@ -70,6 +70,21 @@ async def _log_guardrail_block(
 _CATALOG_CACHE_TTL_S = 120.0
 _catalog_cache: dict[str, tuple[float, list[Restaurant]]] = {}
 _menu_cache: dict[str, tuple[float, Restaurant]] = {}
+
+# Short-lived per-user orders cache (invalidated immediately on place/cancel/simulator tick)
+_ORDERS_CACHE_TTL_S = 15.0
+_orders_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+
+def _is_postgres(session: AsyncSession) -> bool:
+    return session.get_bind().dialect.name == "postgresql"
+
+
+def invalidate_orders_cache(user_id: str | None = None) -> None:
+    if user_id is None:
+        _orders_cache.clear()
+    else:
+        _orders_cache.pop(user_id, None)
 
 
 async def _load_restaurant_with_dishes(
@@ -925,6 +940,7 @@ async def place_order(
     cart.updated_at = utcnow()
 
     await session.commit()
+    invalidate_orders_cache(user.user_id)
     return await track_order(session, user=user, order_id=order.id)
 
 
@@ -997,18 +1013,25 @@ async def track_order(
 
 
 async def list_orders(session: AsyncSession, *, user: AuthenticatedUser) -> list[dict[str, Any]]:
+    if _is_postgres(session):
+        cached = _orders_cache.get(user.user_id)
+        if cached is not None and cached[0] > time.monotonic():
+            return cached[1]
     result = await session.execute(
         select(Order)
         .options(
             selectinload(Order.items),
             selectinload(Order.events),
-            selectinload(Order.restaurant),
+            joinedload(Order.restaurant),
         )
         .where(Order.user_id == user.user_id)
         .order_by(Order.placed_at.desc())
         .limit(50)
     )
-    return [_serialize_order(o) for o in result.scalars().all()]
+    orders_data = [_serialize_order(o) for o in result.unique().scalars().all()]
+    if _is_postgres(session):
+        _orders_cache[user.user_id] = (time.monotonic() + _ORDERS_CACHE_TTL_S, orders_data)
+    return orders_data
 
 
 async def cancel_order(
@@ -1064,6 +1087,7 @@ async def cancel_order(
         )
     )
     await session.commit()
+    invalidate_orders_cache(user.user_id)
     session.expire_all()
     return await track_order(session, user=user, order_id=oid)
 
@@ -1104,6 +1128,7 @@ async def advance_active_orders(
 
     if advanced:
         await session.commit()
+        invalidate_orders_cache(user_id)
     return advanced
 
 

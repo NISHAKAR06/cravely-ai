@@ -35,8 +35,8 @@ from app.services.auth import AuthenticatedUser
 MAX_TOOL_ROUNDS = 6
 
 _AFFIRMATIVE_RE = re.compile(
-    r"^\s*(yes|yeah|yep|yup|sure|ok|okay|haan|han|ha|please|pls|go ahead|proceed|preview)"
-    r"(\s+(please|pls|sure|go ahead|preview|order|it|kar do|kardo))?\s*[.!]?\s*$",
+    r"^\s*(yes|yeah|yep|yup|sure|ok|okay|haan|han|ha|please|pls|go ahead|proceed|preview|confirm|order\s+it|place\s+it|order\s+now|place\s+order)"
+    r"(\s+(please|pls|sure|go ahead|preview|order|it|now|kar do|kardo))?\s*[.!]?\s*$",
     re.IGNORECASE,
 )
 
@@ -62,10 +62,21 @@ def _is_preview_confirmation_reply(
     if not _AFFIRMATIVE_RE.match(user_message or ""):
         return False
     low = (last_assistant_text or "").lower()
-    if "cfm_" in low:
-        # Already previewed — let the LLM handle explicit place_order
+    if "cfm_" in low or "confirmation id:" in low or "reply **yes** to confirm" in low:
+        # Already previewed with a real confirmation ID — let the next step place_order
         return False
-    return any(k in low for k in ("preview", "place your order", "proceed to checkout", "checkout"))
+    return any(
+        k in low
+        for k in (
+            "preview",
+            "place your order",
+            "place this order",
+            "confirm this order",
+            "order now",
+            "proceed to checkout",
+            "checkout",
+        )
+    )
 
 
 def _time_of_day_hint() -> str:
@@ -142,6 +153,7 @@ CORE RULES:
    - If a requested item is NOT found in the catalog after 1–2 `search_restaurants` calls (e.g. a packaged drink/brand like 7UP, Coke, Pepsi not on our menu), STOP searching immediately. Tell the user clearly that we don't carry that item, and offer available dishes or ask what else they'd like.
 4. MANDATORY CART & CONFIRMATION RULES:
    - `add_to_cart` ADDS to existing quantity (it is NOT a set operation).
+   - When the user asks to order/add a dish and you call `add_to_cart`, ALWAYS call `preview_order()` right after in the SAME turn if the cart is ready, so you show ONE verified Order Preview and the user only has to say "yes" ONCE to place the order.
    - If `CURRENT CART SNAPSHOT` is empty and `LATEST ORDER` shows a recent order in PLACED/ACCEPTED/PREPARING/OUT_FOR_DELIVERY, NEVER re-add items from earlier turns on a short "yes"/"ok" reply — assume the user is referring to the already-placed order and report its status instead of creating a duplicate!
    - NEVER pass `replace_cart_if_different_restaurant=true` unless the user EXPLICITLY asked to switch restaurants or replace/clear their cart. Always stay on the active cart's restaurant (`CURRENT CART SNAPSHOT`) unless told otherwise.
    - To SET an exact quantity, REDUCE quantity, or REMOVE an item (e.g. "only 1 not 4", "make it two", "remove 6", "remove the dosa"), ALWAYS call `update_cart_item(dish_id, quantity=<exact_target>)` (`quantity=0` removes it) or `clear_cart()`. NEVER call `add_to_cart` to reduce/remove/fix quantity!
@@ -423,6 +435,7 @@ async def stream_genie_turn(
                 if result.get("requires_high_value_confirmation")
                 else ""
             )
+            short_cfm = f"#{str(result['confirmation_id']).replace('cfm_', '')[:6].upper()}"
             final_text = (
                 f"### Order Preview — {result['restaurant_name']}\n"
                 f"{lines}\n\n"
@@ -432,7 +445,7 @@ async def stream_genie_turn(
                 f"- **Total:** **₹{result['total_inr']}**\n"
                 f"- **ETA:** {result['eta_minutes']} mins\n"
                 f"- **Deliver to:** {result['delivery_address']}\n"
-                f"- **Confirmation ID:** `{result['confirmation_id']}`"
+                f"- **Confirmation ID:** `{short_cfm}`"
                 f"{hv_note}\n\n"
                 "Reply **yes** to confirm and place this order, or tell me what to change!"
             )
@@ -519,29 +532,46 @@ async def stream_genie_turn(
                 {"id": call.id, "name": call.name, "arguments": call.arguments},
             )
             t0 = time.perf_counter()
-            # Guard: never allow the LLM to silently wipe the user's active restaurant cart
+            # Guard 0a: NEVER allow the LLM to silently wipe the user's active restaurant cart
             # unless the user explicitly asked to switch/replace/clear.
             tool_args = dict(call.arguments)
-            if call.name == "add_to_cart" and tool_args.get("replace_cart_if_different_restaurant"):
-                msg_low = user_message.lower()
-                explicit_switch = any(
-                    k in msg_low
-                    for k in (
-                        "switch",
-                        "replace",
-                        "change restaurant",
-                        "clear",
-                        "instead",
-                        "different",
-                        "other shop",
-                    )
+            msg_low = (user_message or "").lower()
+            explicit_switch = any(
+                k in msg_low
+                for k in (
+                    "switch",
+                    "replace",
+                    "change restaurant",
+                    "clear",
+                    "empty",
+                    "reset",
+                    "remove all",
+                    "start over",
+                    "instead",
+                    "different",
+                    "other shop",
                 )
+            )
+            if call.name == "add_to_cart" and tool_args.get("replace_cart_if_different_restaurant"):
                 if not explicit_switch:
                     tool_args["replace_cart_if_different_restaurant"] = False
 
+            # Guard 0b: NEVER allow the LLM to bypass Guard 0a by calling clear_cart()
+            # unless the user explicitly asked to clear/empty/reset/switch their cart.
+            if call.name == "clear_cart" and not explicit_switch:
+                result = {
+                    "error": "CLEAR_CART_CONFIRMATION_REQUIRED",
+                    "message": (
+                        "STOP: The user did NOT ask to clear their cart. "
+                        "Keep their existing cart items intact and proceed with preview_order "
+                        "or ask explicitly before clearing/switching restaurants."
+                    ),
+                }
+                is_block = True
+                dt_ms = int((time.perf_counter() - t0) * 1000)
             # Guard 1: NEVER allow place_order in the same turn as preview_order
             # (even if the LLM tries to auto-confirm or hits a retry on a busy error).
-            if call.name == "place_order":
+            elif call.name == "place_order":
                 explicit_confirm = bool(
                     re.search(
                         r"\b(yes|yeah|yep|yup|confirm|place|proceed|ok|okay|haan|han|go ahead|kar\s*do|kardo|order\s+it)\b",
