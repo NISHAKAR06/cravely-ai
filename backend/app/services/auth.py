@@ -271,6 +271,7 @@ async def update_user_profile(
     session: AsyncSession,
     *,
     user_id: str,
+    name: str | None = None,
     city: str | None = None,
     address_line: str | None = None,
     diet: str | None = None,
@@ -285,6 +286,11 @@ async def update_user_profile(
     user = result.scalar_one_or_none()
     if user is None:
         raise UnauthorizedError("User not found.")
+
+    if name is not None:
+        clean_name = name.strip()
+        if clean_name:
+            user.name = clean_name
 
     profile = user.profile
     if city is not None:
@@ -307,7 +313,28 @@ async def update_user_profile(
         profile.default_budget_inr = int(default_budget_inr)
 
     await session.commit()
+    await session.refresh(user)
     await session.refresh(profile)
     invalidate_user_token_cache(user_id)
     return _to_auth_user(user)
+
+
+async def change_user_password(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    current_password: str,
+    new_password: str,
+) -> None:
+    result = await session.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise UnauthorizedError("User not found.")
+
+    if not verify_password(current_password, user.password_hash):
+        raise UnauthorizedError("Current password is incorrect.")
+
+    user.password_hash = hash_password(new_password)
+    await session.commit()
+    invalidate_user_token_cache(user_id)
 

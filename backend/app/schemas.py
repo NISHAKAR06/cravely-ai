@@ -33,6 +33,7 @@ class LoginRequest(BaseModel):
 
 
 class ProfileUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
     city: str | None = None
     address_line: str | None = None
     diet: str | None = None
@@ -40,6 +41,11 @@ class ProfileUpdateRequest(BaseModel):
     default_budget_inr: int | None = Field(default=None, ge=50, le=100000)
     lat: float | None = None
     lng: float | None = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 class UserProfileResponse(BaseModel):

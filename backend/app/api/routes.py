@@ -9,11 +9,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.genie import stream_genie_turn
-from app.agent.llm import configured_providers
 from app.config import get_settings
 from app.core.errors import NotFoundError, UnauthorizedError
 from app.db.models import ChatConversation, ChatMessage
@@ -22,6 +21,7 @@ from app.schemas import (
     AddToCartRequest,
     AuthResponse,
     CancelOrderRequest,
+    ChangePasswordRequest,
     ChatRequest,
     EvalTokenRequest,
     EvalTokenResponse,
@@ -90,13 +90,10 @@ async def create_eval_token(
 # ------------------------------------------------------------------------------
 @router.get("/health", tags=["System"])
 async def health() -> dict:
-    settings = get_settings()
+    """Minimal liveness check — never exposes secrets or internal config details."""
     return {
         "status": "ok",
-        "app": settings.app_name,
-        "environment": settings.environment,
         "mcp_endpoint": "/mcp",
-        "llm_providers_configured": configured_providers(settings),
     }
 
 
@@ -156,6 +153,7 @@ async def update_profile(
     updated = await auth_service.update_user_profile(
         session,
         user_id=user.user_id,
+        name=payload.name,
         city=payload.city,
         address_line=payload.address_line,
         diet=payload.diet,
@@ -165,6 +163,21 @@ async def update_profile(
         lng=payload.lng,
     )
     return _profile_response(updated)
+
+
+@router.post("/api/v1/profile/password", tags=["Profile"])
+async def change_password(
+    payload: ChangePasswordRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    await auth_service.change_user_password(
+        session,
+        user_id=user.user_id,
+        current_password=payload.current_password,
+        new_password=payload.new_password,
+    )
+    return {"updated": True, "message": "Password updated successfully."}
 
 
 @router.post("/api/v1/profile/mcp-token", response_model=EvalTokenResponse, tags=["Profile"])
@@ -503,23 +516,50 @@ async def list_conversations(
     user: AuthenticatedUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
+    msg_count = func.count(ChatMessage.id).label("message_count")
     res = await session.execute(
-        select(ChatConversation)
+        select(ChatConversation, msg_count)
+        .outerjoin(ChatMessage, ChatMessage.conversation_id == ChatConversation.id)
         .where(ChatConversation.user_id == user.user_id)
+        .group_by(ChatConversation.id)
         .order_by(ChatConversation.updated_at.desc())
-        .limit(20)
+        .limit(50)
     )
-    convs = res.scalars().all()
+    rows = res.all()
     return {
         "conversations": [
             {
                 "id": c.id,
                 "title": c.title,
+                "message_count": int(count or 0),
+                "created_at": c.created_at.isoformat() if c.created_at else None,
                 "updated_at": c.updated_at.isoformat() if c.updated_at else None,
             }
-            for c in convs
+            for c, count in rows
         ]
     }
+
+
+@router.delete("/api/v1/conversations/{conversation_id}", tags=["Genie Agent"])
+async def delete_conversation(
+    conversation_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    res = await session.execute(
+        select(ChatConversation).where(
+            ChatConversation.id == conversation_id,
+            ChatConversation.user_id == user.user_id,
+        )
+    )
+    conv = res.scalar_one_or_none()
+    if conv is None:
+        raise NotFoundError(
+            "Conversation not found for this user.", rule_code="CONVERSATION_NOT_FOUND"
+        )
+    await session.delete(conv)
+    await session.commit()
+    return {"deleted": True, "id": conversation_id}
 
 
 @router.get("/api/v1/conversations/{conversation_id}/messages", tags=["Genie Agent"])

@@ -49,8 +49,11 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
     settings.validate_production_config()
     engine = init_engine(settings.normalized_database_url)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    # In production, Alembic migrations are the sole schema lifecycle mechanism.
+    # Auto create_all() is restricted to local development/test convenience only.
+    if settings.environment != "production":
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
 
     sim_task: asyncio.Task[None] | None = None
     if settings.simulator_enabled and settings.environment != "test":
@@ -75,6 +78,9 @@ def create_app() -> FastAPI:
         version="1.0.0",
         description="Production food commerce API, remote Streamable HTTP MCP server, and Genie AI ordering agent.",
         lifespan=lifespan,
+        debug=(settings.environment == "development"),
+        docs_url=None if settings.environment == "production" else "/docs",
+        redoc_url=None if settings.environment == "production" else "/redoc",
     )
 
     app.add_middleware(

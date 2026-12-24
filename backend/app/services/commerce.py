@@ -69,6 +69,28 @@ async def _log_guardrail_block(
 # catalog data). Avoids re-fetching 500+ rows across cross-region Neon on every Home load.
 _CATALOG_CACHE_TTL_S = 120.0
 _catalog_cache: dict[str, tuple[float, list[Restaurant]]] = {}
+_menu_cache: dict[str, tuple[float, Restaurant]] = {}
+
+
+async def _load_restaurant_with_dishes(
+    session: AsyncSession, restaurant_id: str
+) -> Restaurant | None:
+    rid = restaurant_id.strip().upper()
+    is_pg = session.get_bind().dialect.name == "postgresql"
+    now_mono = time.monotonic()
+    if is_pg:
+        cached = _menu_cache.get(rid)
+        if cached is not None and cached[0] > now_mono:
+            return cached[1]
+    result = await session.execute(
+        select(Restaurant)
+        .options(selectinload(Restaurant.dishes))
+        .where(Restaurant.id == rid)
+    )
+    rest = result.scalar_one_or_none()
+    if rest is not None and is_pg:
+        _menu_cache[rid] = (now_mono + _CATALOG_CACHE_TTL_S, rest)
+    return rest
 
 
 async def _load_city_restaurants(session: AsyncSession, city_lower: str) -> list[Restaurant]:
@@ -211,12 +233,7 @@ async def get_menu(
     max_spice: int | None = None,
     only_safe: bool = False,
 ) -> dict[str, Any]:
-    result = await session.execute(
-        select(Restaurant)
-        .options(selectinload(Restaurant.dishes))
-        .where(Restaurant.id == restaurant_id.strip().upper())
-    )
-    rest = result.scalar_one_or_none()
+    rest = await _load_restaurant_with_dishes(session, restaurant_id)
     if rest is None:
         raise NotFoundError(f"Restaurant '{restaurant_id}' not found.", rule_code="RESTAURANT_NOT_FOUND")
 
