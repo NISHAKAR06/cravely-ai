@@ -29,11 +29,23 @@ import {
 import * as api from './api';
 import { ApiKeysModal } from './components/ApiKeysModal';
 import { BrandMark } from './components/BrandMark';
+import { ChatHistoryView } from './components/history/ChatHistoryView';
+import { LandingPage } from './components/landing/LandingPage';
 import { Sidebar } from './components/layout/Sidebar';
 import { OrdersView } from './components/orders/OrdersView';
 import { ProfileView } from './components/profile/ProfileView';
 import { RestaurantsView } from './components/restaurants/RestaurantsView';
 import { SimpleMarkdown } from './components/SimpleMarkdown';
+import {
+  authTabToPath,
+  getSafeNextPath,
+  isAppPath,
+  navigateTo,
+  navPageToPath,
+  normalizePath,
+  pathToAuthTab,
+  pathToNavPage,
+} from './utils/router';
 import type {
   CartState,
   ChatMessage,
@@ -57,6 +69,29 @@ const QUICK_PROMPTS = [
 ];
 
 const CHAT_MESSAGES_KEY = 'twiggy_chat_messages';
+const PROFILE_CACHE_KEY = 'twiggy_profile_cache';
+const ACTIVE_PAGE_KEY = 'twiggy_active_page';
+
+function loadCachedProfile(): UserProfile | null {
+  try {
+    const raw = localStorage.getItem(PROFILE_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as UserProfile) : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadActivePage(): NavPage {
+  try {
+    const raw = localStorage.getItem(ACTIVE_PAGE_KEY) as NavPage | null;
+    if (raw && ['chat', 'history', 'home', 'restaurants', 'orders', 'favourites', 'profile'].includes(raw)) {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return 'chat';
+}
 
 function loadSavedMessages(): ChatMessage[] {
   try {
@@ -76,7 +111,12 @@ function loadSavedMessages(): ChatMessage[] {
 
 export default function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('twiggy_token'));
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(() =>
+    localStorage.getItem('twiggy_token') ? loadCachedProfile() : null
+  );
+  const [profileLoading, setProfileLoading] = useState<boolean>(() =>
+    Boolean(localStorage.getItem('twiggy_token') && !loadCachedProfile())
+  );
   const [cart, setCart] = useState<CartState | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [activeOrder, setActiveOrder] = useState<OrderRecord | null>(null);
@@ -101,8 +141,17 @@ export default function App() {
   const chatOrderIdsRef = useRef<Set<string>>(new Set());
   const actionInFlightRef = useRef(false);
 
-  // Modals & Navigation
-  const [activePage, setActivePage] = useState<NavPage>('chat');
+  // Modals & Navigation (URL-synced via History API)
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? normalizePath(window.location.pathname) : '/'
+  );
+  const [activePage, setActivePage] = useState<NavPage>(() => {
+    if (typeof window !== 'undefined') {
+      const fromUrl = pathToNavPage(window.location.pathname);
+      if (fromUrl) return fromUrl;
+    }
+    return loadActivePage();
+  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showApiKeysModal, setShowApiKeysModal] = useState(false);
@@ -113,7 +162,12 @@ export default function App() {
   const [mcpTokenLoading, setMcpTokenLoading] = useState(false);
   const [mcpTokenError, setMcpTokenError] = useState<string | null>(null);
   const [mcpCopied, setMcpCopied] = useState<'token' | 'config' | null>(null);
-  const [authTab, setAuthTab] = useState<'sandbox' | 'login' | 'signup'>('sandbox');
+  const [authTab, setAuthTab] = useState<'sandbox' | 'login' | 'signup'>(() => {
+    if (typeof window !== 'undefined') {
+      return pathToAuthTab(window.location.pathname) ?? 'login';
+    }
+    return 'login';
+  });
   const [authLoading, setAuthLoading] = useState(false);
   const [authForm, setAuthForm] = useState({
     name: '',
@@ -142,8 +196,66 @@ export default function App() {
   }, [messages, sending]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_PAGE_KEY, activePage);
+    } catch {
+      // ignore
+    }
+  }, [activePage]);
+
+  // Listen to browser Back/Forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const next = normalizePath(window.location.pathname);
+      setPathname(next);
+      const tabFromUrl = pathToAuthTab(next);
+      if (tabFromUrl) setAuthTab(tabFromUrl);
+      const pageFromUrl = pathToNavPage(next);
+      if (pageFromUrl) setActivePage(pageFromUrl);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Auth route guard: redirect cleanly between Landing (/), Auth (/login|/signup|/sandbox), and Studio (/app/*)
+  useEffect(() => {
+    if (token) {
+      const pageFromUrl = pathToNavPage(pathname);
+      if (pageFromUrl) {
+        if (pathname === '/app') {
+          navigateTo('/app/chat', true);
+        } else if (activePage !== pageFromUrl) {
+          setActivePage(pageFromUrl);
+        }
+      } else {
+        const dest = getSafeNextPath() || navPageToPath(activePage);
+        navigateTo(dest, true);
+      }
+    } else {
+      if (isAppPath(pathname)) {
+        const nextQuery = `?next=${encodeURIComponent(pathname)}`;
+        navigateTo(`/login${nextQuery}`, true);
+      } else if (pathname !== '/' && !pathToAuthTab(pathname)) {
+        navigateTo('/', true);
+      }
+    }
+  }, [token, pathname]);
+
+  const goToPage = (page: NavPage, replace = false) => {
+    setActivePage(page);
+    navigateTo(navPageToPath(page), replace);
+  };
+
+  const goToAuthTab = (tab: 'sandbox' | 'login' | 'signup') => {
+    setErrorBanner(null);
+    setAuthTab(tab);
+    navigateTo(authTabToPath(tab));
+  };
+
+  useEffect(() => {
     if (!token) return;
     let cancelled = false;
+    if (!profile) setProfileLoading(true);
     (async () => {
       try {
         const [p, c, o] = await Promise.all([
@@ -153,6 +265,11 @@ export default function App() {
         ]);
         if (cancelled) return;
         setProfile(p);
+        try {
+          localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(p));
+        } catch {
+          // ignore
+        }
         setCart(c);
         setOrders(o.orders);
         if (o.orders.length > 0 && o.orders[0].status !== 'CANCELLED') {
@@ -170,11 +287,14 @@ export default function App() {
             localStorage.removeItem('twiggy_conversation_id');
           }
         }
-      } catch {
-        if (!cancelled) {
+      } catch (err) {
+        if (!cancelled && err instanceof api.ApiError && err.status === 401) {
           localStorage.removeItem('twiggy_token');
+          localStorage.removeItem(PROFILE_CACHE_KEY);
           setToken(null);
         }
+      } finally {
+        if (!cancelled) setProfileLoading(false);
       }
     })();
     return () => {
@@ -347,10 +467,23 @@ export default function App() {
     return unsubscribe;
   }, [token, activeOrder?.order_id, activeOrder?.status]);
 
-  const persistToken = (newToken: string) => {
+  const persistToken = (newToken: string, initialUser?: UserProfile) => {
     localStorage.setItem('twiggy_token', newToken);
     localStorage.removeItem('twiggy_conversation_id');
     localStorage.removeItem(CHAT_MESSAGES_KEY);
+    if (initialUser) {
+      try {
+        localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(initialUser));
+      } catch {
+        // ignore
+      }
+      setProfile(initialUser);
+      setProfileLoading(false);
+    } else {
+      localStorage.removeItem(PROFILE_CACHE_KEY);
+      setProfile(null);
+      setProfileLoading(true);
+    }
     setToken(newToken);
     setMessages([]);
     setConversationId(null);
@@ -358,6 +491,10 @@ export default function App() {
     setPreviewNotice(null);
     setErrorBanner(null);
     announcedStatusesRef.current.clear();
+    const dest = getSafeNextPath() || '/app/chat';
+    const destPage = pathToNavPage(dest) ?? 'chat';
+    setActivePage(destPage);
+    navigateTo(dest, true);
   };
 
   const handleSandboxStart = async () => {
@@ -392,7 +529,7 @@ export default function App() {
     try {
       if (authTab === 'login') {
         const res = await api.login(authForm.email, authForm.password);
-        persistToken(res.token);
+        persistToken(res.token, res.user);
       } else {
         const res = await api.signup({
           name: authForm.name,
@@ -404,7 +541,7 @@ export default function App() {
           allergens: authForm.allergens,
           default_budget_inr: authForm.budget,
         });
-        persistToken(res.token);
+        persistToken(res.token, res.user);
       }
     } catch (err) {
       setErrorBanner((err as Error).message);
@@ -417,8 +554,11 @@ export default function App() {
     localStorage.removeItem('twiggy_token');
     localStorage.removeItem('twiggy_conversation_id');
     localStorage.removeItem(CHAT_MESSAGES_KEY);
+    localStorage.removeItem(PROFILE_CACHE_KEY);
+    localStorage.removeItem(ACTIVE_PAGE_KEY);
     setToken(null);
     setProfile(null);
+    setActivePage('chat');
     setCart(null);
     setOrders([]);
     setActiveOrder(null);
@@ -428,6 +568,7 @@ export default function App() {
     setConversationId(null);
     announcedStatusesRef.current.clear();
     chatOrderIdsRef.current.clear();
+    navigateTo('/', true);
   };
 
   const sendMessage = async (text: string) => {
@@ -661,32 +802,62 @@ export default function App() {
   };
 
   // ---------------------------------------------------------------------------
-  // LANDING / AUTH SCREEN (Gemini Light Aesthetic)
+  // PUBLIC LANDING PAGE (/) & AUTH ROUTES (/login, /signup, /sandbox)
   // ---------------------------------------------------------------------------
   if (!token) {
+    if (pathname === '/') {
+      return (
+        <>
+          <LandingPage
+            onNavigateAuth={(tab) => goToAuthTab(tab)}
+            onOpenApiKeys={() => setShowApiKeysModal(true)}
+            hasApiKey={api.hasAnyClientApiKey(clientApiKeys)}
+          />
+          <ApiKeysModal
+            open={showApiKeysModal}
+            onClose={() => setShowApiKeysModal(false)}
+            onSaved={(saved) => setClientApiKeys(saved)}
+          />
+        </>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-white flex flex-col">
         {/* Sticky minimal light nav */}
         <header className="h-16 px-6 max-w-[1440px] w-full mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => navigateTo('/')}
+            className="flex items-center gap-2.5 cursor-pointer"
+          >
             <BrandMark />
             <span className="text-[17px] font-semibold tracking-tight text-[#1f1f1f]">
               Cravely AI <span className="font-normal text-[#5f6368]">· Twiggy Genie</span>
             </span>
-          </div>
-
-          <button
-            onClick={() => setShowApiKeysModal(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-xs font-medium text-[#1f1f1f] transition cursor-pointer"
-          >
-            <KeyRound className="h-3.5 w-3.5 text-[#0d55d4]" />
-            API Keys
-            <span
-              className={`h-2 w-2 rounded-full ${
-                api.hasAnyClientApiKey(clientApiKeys) ? 'bg-emerald-500' : 'bg-amber-500'
-              }`}
-            />
           </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigateTo('/')}
+              className="hidden sm:inline-flex px-3.5 py-2 rounded-full text-xs font-medium text-[#5f6368] hover:text-[#1f1f1f] hover:bg-[#f0f4f9] transition cursor-pointer"
+            >
+              Back to Home
+            </button>
+            <button
+              onClick={() => setShowApiKeysModal(true)}
+              className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-xs font-medium text-[#1f1f1f] transition cursor-pointer"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-[#0d55d4]" />
+              API Keys
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  api.hasAnyClientApiKey(clientApiKeys) ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 flex items-center justify-center px-6 py-10">
@@ -708,7 +879,7 @@ export default function App() {
                 {(['sandbox', 'login', 'signup'] as const).map((tab) => (
                   <button
                     key={tab}
-                    onClick={() => setAuthTab(tab)}
+                    onClick={() => goToAuthTab(tab)}
                     className={`flex-1 py-2 text-xs font-medium rounded-full transition cursor-pointer ${
                       authTab === tab
                         ? 'bg-white text-[#07327c] shadow-sm border border-[#e0e3e7]'
@@ -895,7 +1066,7 @@ export default function App() {
   }
 
   // ---------------------------------------------------------------------------
-  // AUTHENTICATED GENIE STUDIO (Gemini Light Conversational Layout)
+  // AUTHENTICATED GENIE STUDIO
   // ---------------------------------------------------------------------------
   return (
     <div className="h-screen bg-white flex flex-col overflow-hidden">
@@ -975,7 +1146,7 @@ export default function App() {
       <div className="flex-1 flex overflow-hidden">
         <Sidebar
           activePage={activePage}
-          onNavigate={(page) => setActivePage(page)}
+          onNavigate={(page) => goToPage(page)}
           onNewChat={() => {
             localStorage.removeItem('twiggy_conversation_id');
             localStorage.removeItem(CHAT_MESSAGES_KEY);
@@ -983,15 +1154,56 @@ export default function App() {
             setConversationId(null);
             setPreview(null);
             setPreviewNotice(null);
-            setActivePage('chat');
+            goToPage('chat');
           }}
           mobileOpen={mobileNavOpen}
           onCloseMobile={() => setMobileNavOpen(false)}
         />
 
-        {/* Center Pane: Modular Views OR Genie Chat */}
-        {activePage !== 'chat' && profile ? (
-          activePage === 'orders' ? (
+        {/* Center Pane: Modular Views OR Loading State OR Genie Chat */}
+        {activePage !== 'chat' ? (
+          activePage === 'history' ? (
+            <ChatHistoryView
+              token={token}
+              activeConversationId={conversationId}
+              onOpenConversation={async (cid) => {
+                const hist = await api.getConversationMessages(token, cid);
+                const loaded = (hist.messages || []).filter(
+                  (m: ChatMessage) =>
+                    m.role === 'user' ||
+                    Boolean(m.content?.trim()) ||
+                    Boolean(m.order_status) ||
+                    Boolean(m.service_notice)
+                );
+                setConversationId(cid);
+                setMessages(loaded);
+                localStorage.setItem('twiggy_conversation_id', cid);
+                try {
+                  localStorage.setItem(CHAT_MESSAGES_KEY, JSON.stringify(loaded.slice(-60)));
+                } catch {
+                  // ignore
+                }
+                goToPage('chat');
+              }}
+              onDeletedConversation={(cid) => {
+                if (conversationId === cid) {
+                  localStorage.removeItem('twiggy_conversation_id');
+                  localStorage.removeItem(CHAT_MESSAGES_KEY);
+                  setConversationId(null);
+                  setMessages([]);
+                }
+              }}
+              onNewChat={() => {
+                localStorage.removeItem('twiggy_conversation_id');
+                localStorage.removeItem(CHAT_MESSAGES_KEY);
+                setMessages([]);
+                setConversationId(null);
+                setPreview(null);
+                setPreviewNotice(null);
+                goToPage('chat');
+              }}
+            />
+          ) : activePage === 'orders' ? (
             <OrdersView
               token={token}
               orders={orders}
@@ -1003,11 +1215,23 @@ export default function App() {
                 announceOrderStatusOnce(updated);
               }}
             />
+          ) : !profile ? (
+            <div className="flex-1 flex items-center justify-center p-12 text-sm text-[#5f6368] gap-2">
+              <Loader2 className="h-4 w-4 animate-spin text-[#0d55d4]" />
+              {profileLoading ? 'Loading your workspace…' : 'Syncing profile…'}
+            </div>
           ) : activePage === 'profile' ? (
             <ProfileView
               token={token}
               profile={profile}
-              onUpdated={(updated) => setProfile(updated)}
+              onUpdated={(updated) => {
+                setProfile(updated);
+                try {
+                  localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(updated));
+                } catch {
+                  // ignore
+                }
+              }}
             />
           ) : (
             <RestaurantsView
@@ -1019,7 +1243,7 @@ export default function App() {
                 setPreview(null);
               }}
               onOpenChat={(initialPrompt) => {
-                setActivePage('chat');
+                goToPage('chat');
                 if (initialPrompt) sendMessage(initialPrompt);
               }}
             />

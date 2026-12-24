@@ -1,10 +1,19 @@
 export type NavPage =
   | 'chat'
+  | 'history'
   | 'home'
   | 'restaurants'
   | 'orders'
   | 'favourites'
   | 'profile';
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  message_count?: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
 
 export interface RestaurantSummary {
   id: string;

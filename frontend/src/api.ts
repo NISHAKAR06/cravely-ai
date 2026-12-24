@@ -1,6 +1,7 @@
 import type {
   CartState,
   ChatMessage,
+  ConversationSummary,
   MenuResponse,
   OrderPreview,
   OrderRecord,
@@ -82,6 +83,15 @@ function headers(token?: string | null, apiKeys?: ClientApiKeys): HeadersInit {
   return h;
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
@@ -91,7 +101,7 @@ async function handleJson<T>(res: Response): Promise<T> {
     } catch {
       // ignore
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -157,6 +167,18 @@ export async function updateProfile(
   return handleJson(res);
 }
 
+export async function changePassword(
+  token: string,
+  payload: { current_password: string; new_password: string }
+): Promise<{ updated: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/api/v1/profile/password`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify(payload),
+  });
+  return handleJson(res);
+}
+
 export async function issueMcpToken(token: string): Promise<{ token: string }> {
   const res = await fetch(`${API_BASE}/api/v1/profile/mcp-token`, {
     method: 'POST',
@@ -213,6 +235,26 @@ export async function placeOrder(
 
 export async function listOrders(token: string): Promise<{ orders: OrderRecord[]; count: number }> {
   const res = await fetch(`${API_BASE}/api/v1/orders`, { headers: headers(token) });
+  return handleJson(res);
+}
+
+export async function listConversations(
+  token: string
+): Promise<{ conversations: ConversationSummary[] }> {
+  const res = await fetch(`${API_BASE}/api/v1/conversations`, {
+    headers: headers(token),
+  });
+  return handleJson(res);
+}
+
+export async function deleteConversation(
+  token: string,
+  conversationId: string
+): Promise<{ deleted: boolean; id: string }> {
+  const res = await fetch(`${API_BASE}/api/v1/conversations/${conversationId}`, {
+    method: 'DELETE',
+    headers: headers(token),
+  });
   return handleJson(res);
 }
 

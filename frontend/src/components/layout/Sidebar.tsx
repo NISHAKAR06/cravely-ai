@@ -1,6 +1,7 @@
 import {
   Clock,
   Heart,
+  History,
   Home,
   MessageSquarePlus,
   Sparkles,
@@ -22,6 +23,7 @@ interface SidebarProps {
 const NAV_ITEMS: Array<{ id: NavPage; label: string; Icon: typeof Home }> = [
   { id: 'home', label: 'Home', Icon: Home },
   { id: 'chat', label: 'Genie Chat', Icon: Sparkles },
+  { id: 'history', label: 'Chat History', Icon: History },
   { id: 'restaurants', label: 'Restaurants', Icon: Store },
   { id: 'orders', label: 'My Orders', Icon: Clock },
   { id: 'favourites', label: 'Favourites', Icon: Heart },
