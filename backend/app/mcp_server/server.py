@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -29,6 +30,9 @@ mcp = FastMCP(
     stateless_http=True,
     json_response=True,
     streamable_http_path="/",
+    # Remote Streamable HTTP API authenticated via per-request Bearer token.
+    # Disable loopback-only Host header lock so Render / custom domains never return 421.
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
 )
 
 
