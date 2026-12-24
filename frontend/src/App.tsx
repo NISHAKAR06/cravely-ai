@@ -37,7 +37,8 @@ import { ProfileView } from './components/profile/ProfileView';
 import { RestaurantsView } from './components/restaurants/RestaurantsView';
 import { SimpleMarkdown } from './components/SimpleMarkdown';
 import {
-  CHAT_MESSAGES_KEY,
+  conversationIdKey,
+  findActiveOrder,
   loadSavedMessages,
   PROFILE_CACHE_KEY,
   useAuth,
@@ -99,6 +100,7 @@ export default function App() {
     setSession,
     clearSession,
   } = useAuth();
+  const userId = profile?.user_id ?? null;
   const {
     cart,
     setCart,
@@ -111,8 +113,11 @@ export default function App() {
     previewNotice,
     setPreviewNotice,
     resetCartState,
-  } = useCart(token);
-  const { orders, setOrders, activeOrder, setActiveOrder, resetOrdersState } = useOrders(token);
+  } = useCart(token, userId);
+  const { orders, setOrders, activeOrder, setActiveOrder, resetOrdersState } = useOrders(
+    token,
+    userId
+  );
   const {
     messages,
     setMessages,
@@ -123,7 +128,7 @@ export default function App() {
     sending,
     setSending,
     resetChatState,
-  } = useChat(token);
+  } = useChat(token, userId);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
@@ -251,11 +256,9 @@ export default function App() {
         }
         setCart(c);
         setOrders(o.orders);
-        if (o.orders.length > 0 && o.orders[0].status !== 'CANCELLED') {
-          setActiveOrder(o.orders[0]);
-        }
-        const savedConvId = localStorage.getItem('twiggy_conversation_id');
-        if (savedConvId && loadSavedMessages().length === 0) {
+        setActiveOrder(findActiveOrder(o.orders));
+        const savedConvId = localStorage.getItem(conversationIdKey(p.user_id));
+        if (savedConvId && loadSavedMessages(p.user_id).length === 0) {
           try {
             const hist = await api.getConversationMessages(token, savedConvId);
             if (!cancelled && hist.messages?.length) {
@@ -263,7 +266,7 @@ export default function App() {
               setConversationId(savedConvId);
             }
           } catch {
-            localStorage.removeItem('twiggy_conversation_id');
+            localStorage.removeItem(conversationIdKey(p.user_id));
           }
         }
       } catch (err) {
@@ -559,9 +562,7 @@ export default function App() {
       tool_calls: [],
     };
     if (isFresh) {
-      localStorage.removeItem('twiggy_conversation_id');
-      localStorage.removeItem(CHAT_MESSAGES_KEY);
-      setConversationId(null);
+      resetChatState();
       setPreview(null);
       setPreviewNotice(null);
       setMessages([userMsg, assistantMsg]);
@@ -577,7 +578,6 @@ export default function App() {
         {
           onMeta: (cid) => {
             setConversationId(cid);
-            localStorage.setItem('twiggy_conversation_id', cid);
           },
           onText: (delta) =>
             setMessages((prev) =>
@@ -1102,10 +1102,7 @@ export default function App() {
           activePage={activePage}
           onNavigate={(page) => goToPage(page)}
           onNewChat={() => {
-            localStorage.removeItem('twiggy_conversation_id');
-            localStorage.removeItem(CHAT_MESSAGES_KEY);
-            setMessages([]);
-            setConversationId(null);
+            resetChatState();
             setPreview(null);
             setPreviewNotice(null);
             goToPage('chat');
@@ -1131,27 +1128,15 @@ export default function App() {
                 );
                 setConversationId(cid);
                 setMessages(loaded);
-                localStorage.setItem('twiggy_conversation_id', cid);
-                try {
-                  localStorage.setItem(CHAT_MESSAGES_KEY, JSON.stringify(loaded.slice(-60)));
-                } catch {
-                  // ignore
-                }
                 goToPage('chat');
               }}
               onDeletedConversation={(cid) => {
                 if (conversationId === cid) {
-                  localStorage.removeItem('twiggy_conversation_id');
-                  localStorage.removeItem(CHAT_MESSAGES_KEY);
-                  setConversationId(null);
-                  setMessages([]);
+                  resetChatState();
                 }
               }}
               onNewChat={() => {
-                localStorage.removeItem('twiggy_conversation_id');
-                localStorage.removeItem(CHAT_MESSAGES_KEY);
-                setMessages([]);
-                setConversationId(null);
+                resetChatState();
                 setPreview(null);
                 setPreviewNotice(null);
                 goToPage('chat');
@@ -1203,10 +1188,7 @@ export default function App() {
                 if (initialPrompt) {
                   void sendMessage(initialPrompt, { freshChat: true });
                 } else {
-                  localStorage.removeItem('twiggy_conversation_id');
-                  localStorage.removeItem(CHAT_MESSAGES_KEY);
-                  setMessages([]);
-                  setConversationId(null);
+                  resetChatState();
                   setPreview(null);
                   setPreviewNotice(null);
                 }

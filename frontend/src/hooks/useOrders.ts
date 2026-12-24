@@ -1,41 +1,94 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OrderRecord } from '../types';
 
-export const ORDERS_CACHE_KEY = 'twiggy_orders_cache';
+export const TERMINAL_ORDER_STATUSES = new Set(['DELIVERED', 'CANCELLED']);
 
-function loadCachedOrders(): OrderRecord[] {
+export function isActiveOrderStatus(status: string): boolean {
+  return Boolean(status) && !TERMINAL_ORDER_STATUSES.has(status.toUpperCase());
+}
+
+/** Return the most recent genuinely active order (never DELIVERED or CANCELLED). */
+export function findActiveOrder(orders: OrderRecord[]): OrderRecord | null {
+  for (const order of orders) {
+    if (order && typeof order.status === 'string' && isActiveOrderStatus(order.status)) {
+      return order;
+    }
+  }
+  return null;
+}
+
+export function ordersCacheKey(userId: string): string {
+  return `twiggy_orders_cache:${userId}`;
+}
+
+function loadCachedOrders(userId: string | null): OrderRecord[] {
+  if (!userId) return [];
   try {
-    const raw = localStorage.getItem(ORDERS_CACHE_KEY);
+    const raw = localStorage.getItem(ordersCacheKey(userId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as OrderRecord[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is OrderRecord =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof item.order_id === 'string' &&
+        typeof item.status === 'string'
+    );
   } catch {
     return [];
   }
 }
 
-export function useOrders(token: string | null) {
-  const [orders, setOrders] = useState<OrderRecord[]>(() => (token ? loadCachedOrders() : []));
+export function useOrders(token: string | null, userId: string | null) {
+  const [orders, setOrders] = useState<OrderRecord[]>(() =>
+    token && userId ? loadCachedOrders(userId) : []
+  );
   const [activeOrder, setActiveOrder] = useState<OrderRecord | null>(() => {
-    if (!token) return null;
-    const cached = loadCachedOrders();
-    return cached.length > 0 && cached[0].status !== 'CANCELLED' ? cached[0] : null;
+    if (!token || !userId) return null;
+    return findActiveOrder(loadCachedOrders(userId));
   });
+  const lastUserIdRef = useRef<string | null>(userId);
+
+  // Re-initialize strictly when switching users without wiping live state on null -> userId
+  useEffect(() => {
+    if (!token) {
+      lastUserIdRef.current = null;
+      setOrders([]);
+      setActiveOrder(null);
+      return;
+    }
+    if (userId && lastUserIdRef.current !== userId) {
+      const switchedUser = lastUserIdRef.current !== null;
+      lastUserIdRef.current = userId;
+      const cached = loadCachedOrders(userId);
+      if (switchedUser) {
+        setOrders(cached);
+        setActiveOrder(findActiveOrder(cached));
+      } else if (cached.length > 0) {
+        setOrders((prev) => (prev.length > 0 ? prev : cached));
+        setActiveOrder((prev) => prev ?? findActiveOrder(cached));
+      }
+    }
+  }, [token, userId]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || !userId) return;
     try {
-      localStorage.setItem(ORDERS_CACHE_KEY, JSON.stringify(orders.slice(0, 30)));
+      localStorage.setItem(ordersCacheKey(userId), JSON.stringify(orders.slice(0, 30)));
     } catch {
       // ignore storage quota errors
     }
-  }, [orders, token]);
+  }, [orders, token, userId]);
 
   const resetOrdersState = useCallback(() => {
-    localStorage.removeItem(ORDERS_CACHE_KEY);
+    if (userId) {
+      localStorage.removeItem(ordersCacheKey(userId));
+    }
+    localStorage.removeItem('twiggy_orders_cache');
     setOrders([]);
     setActiveOrder(null);
-  }, []);
+  }, [userId]);
 
   return {
     orders,
@@ -45,4 +98,3 @@ export function useOrders(token: string | null) {
     resetOrdersState,
   };
 }
-

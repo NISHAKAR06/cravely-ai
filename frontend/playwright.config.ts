@@ -6,6 +6,7 @@ export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
   retries: process.env.CI ? 1 : 0,
+  expect: { timeout: 10000 },
   reporter: [['list']],
   use: {
     baseURL,

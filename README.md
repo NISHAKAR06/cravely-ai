@@ -262,14 +262,14 @@ cd frontend && npm run test:e2e
 |---|---|
 | `uv run mypy app` | `Success: no issues found in 25 source files` |
 | `alembic upgrade head` & `downgrade base` | `UPGRADE=0 DOWNGRADE=0` |
-| `uv run pytest -q` (guardrails, API/MCP, concurrency, unknown allergen, prod config) | **23 / 23 PASSED** |
+| `uv run pytest -q` (guardrails, API/MCP, concurrency, isolation, expired auth, confirmation replay/expiry, simulator CAS) | **26 / 26 PASSED (`20.99s`)** |
 | `evals/test_hidden_mcp.py` (live Render `/mcp` 15 traps) | **15 / 15 PASSED** (`protocolVersion: 2025-11-25`) |
 | `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED (`100.0%`) · 0 violations · avg 2.48 tool calls · avg 24,297 ms · P95 38,382 ms · `$0.03255` (`~$0.0013`/intent)** |
 | End-to-End Browser QA (8 suites on `http://localhost:5173`) | **8 / 8 PASSED** (0 console errors, 0 React warnings) |
 | Menu-to-Order Browser QA | **PASSED** (0 console errors) |
 | Production HTTP / SPA Rewrite / CORS Check | **200 OK** (Vercel `/` & `/app/orders`, Render `/health`, exact `Access-Control-Allow-Origin`) |
-| Playwright E2E smoke suite (`npm run test:e2e`, Chromium) | **4 / 4 PASSED (`4.7s`)** |
-| `frontend npm run build` | Clean production bundle (`1,608` modules) |
+| Playwright E2E suite (`npm run test:e2e`, Chromium) | **7 / 7 PASSED (`7.2s`)** |
+| `frontend npm run build` | Clean production bundle (`1,608` modules, `built in 2.82s`) |
 
 Full verification notes live in [`docs/TESTING.md`](docs/TESTING.md).
 

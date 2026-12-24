@@ -22,28 +22,74 @@ test.describe('Cravely AI · Twiggy Genie E2E', () => {
     await page.getByRole('button', { name: /Launch Genie Studio/i }).click();
     await expect(page).toHaveURL(/\/app\/chat/);
 
-    // Customer-facing Step Sim must never be shown
     await expect(page.getByRole('button', { name: /Step Sim/i })).toHaveCount(0);
 
-    // Navigate to Restaurants and open a menu
     await page.getByRole('button', { name: 'Restaurants', exact: true }).click();
     await expect(page).toHaveURL(/\/app\/restaurants/);
     await page.getByText(/View menu →/i).first().click();
 
-    // Add first safe dish and verify inline quantity controls appear
-    const addBtn = page.getByRole('button', { name: /Add to Cart/i }).first();
-    await addBtn.click();
+    await page.getByRole('button', { name: /Add to Cart/i }).first().click();
     await expect(page.getByText(/1 in cart/i)).toBeVisible();
 
-    // Preview order and confirm compact confirmation ID badge
     await page.getByRole('button', { name: /Preview Order & Get Confirmation ID/i }).click();
     await expect(page.getByText(/Preview Verified/i)).toBeVisible();
     await expect(page.getByRole('button', { name: /Place Order/i })).toBeVisible();
 
-    // Ensure My Orders also has no customer Step Sim button
     await page.getByRole('button', { name: 'My Orders', exact: true }).click();
     await expect(page).toHaveURL(/\/app\/orders/);
     await expect(page.getByRole('button', { name: /Step Sim/i })).toHaveCount(0);
+  });
+
+  test('cancelled & delivered orders never show as Live Order after refresh', async ({ page }) => {
+    await page.goto('/sandbox');
+    await page.getByRole('button', { name: /Launch Genie Studio/i }).click();
+    await expect(page).toHaveURL(/\/app\/chat/);
+
+    await page.getByRole('button', { name: 'Restaurants', exact: true }).click();
+    await page.getByText(/View menu →/i).first().click();
+    await page.getByRole('button', { name: /Add to Cart/i }).first().click();
+    await page.getByRole('button', { name: /Preview Order & Get Confirmation ID/i }).click();
+    await page.getByRole('button', { name: /Place Order/i }).click();
+    await expect(page.getByRole('heading', { name: 'Live Order' })).toBeVisible();
+
+    await page.getByRole('button', { name: /Cancel Order/i }).click();
+    await expect(page.getByRole('heading', { name: 'Live Order' })).toHaveCount(0);
+    await expect(page.getByText('CANCELLED').first()).toBeVisible();
+
+    // Reload page — CANCELLED order must NOT reappear as Live Order
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Live Order' })).toHaveCount(0);
+    await expect(page.getByText('CANCELLED').first()).toBeVisible();
+  });
+
+  test('switching between two users isolates cart and order history caches', async ({ page }) => {
+    // User A adds an item and signs out
+    await page.goto('/sandbox');
+    await page.getByRole('button', { name: /Launch Genie Studio/i }).click();
+    await expect(page).toHaveURL(/\/app\/chat/);
+    await page.getByRole('button', { name: 'Restaurants', exact: true }).click();
+    await page.getByText(/View menu →/i).first().click();
+    await page.getByRole('button', { name: /Add to Cart/i }).first().click();
+    await expect(page.getByText(/1 in cart/i)).toBeVisible();
+
+    await page.getByRole('button', { name: /Sign out/i }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // User B launches a fresh account -> cart and recent orders must be empty
+    await page.goto('/sandbox');
+    await page.getByRole('button', { name: /Launch Genie Studio/i }).click();
+    await expect(page).toHaveURL(/\/app\/chat/);
+    await expect(page.getByText(/Your cart is empty/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Recent Orders' })).toHaveCount(0);
+  });
+
+  test('expired/invalid token redirects cleanly to login', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => {
+      localStorage.setItem('twiggy_token', 'twg_invalid_expired_token');
+    });
+    await page.goto('/app/orders');
+    await expect(page).toHaveURL(/\/login\?next=%2Fapp%2Forders/);
   });
 
   test('MCP token modal uses dynamic endpoint (never hardcoded localhost in prod)', async ({
@@ -57,4 +103,3 @@ test.describe('Cravely AI · Twiggy Genie E2E', () => {
     await expect(page.getByText(/Expires /i)).toBeVisible();
   });
 });
-

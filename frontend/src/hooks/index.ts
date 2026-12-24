@@ -1,11 +1,16 @@
-export { useAuth, TOKEN_KEY, PROFILE_CACHE_KEY } from './useAuth';
-export { useCart, CART_CACHE_KEY } from './useCart';
-export { useOrders, ORDERS_CACHE_KEY } from './useOrders';
+export { useAuth, TOKEN_KEY, PROFILE_CACHE_KEY, clearScopedCaches } from './useAuth';
+export { useCart, cartCacheKey } from './useCart';
+export {
+  useOrders,
+  ordersCacheKey,
+  findActiveOrder,
+  isActiveOrderStatus,
+  TERMINAL_ORDER_STATUSES,
+} from './useOrders';
 export {
   useChat,
-  CHAT_MESSAGES_KEY,
-  CONVERSATION_ID_KEY,
+  chatMessagesKey,
+  conversationIdKey,
   filterRestorableMessages,
   loadSavedMessages,
 } from './useChat';
-

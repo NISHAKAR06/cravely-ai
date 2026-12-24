@@ -1,22 +1,30 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types';
 
-export const CHAT_MESSAGES_KEY = 'twiggy_chat_messages';
-export const CONVERSATION_ID_KEY = 'twiggy_conversation_id';
+export function chatMessagesKey(userId: string): string {
+  return `twiggy_chat_messages:${userId}`;
+}
+
+export function conversationIdKey(userId: string): string {
+  return `twiggy_conversation_id:${userId}`;
+}
 
 export function filterRestorableMessages(list: ChatMessage[]): ChatMessage[] {
   return list.filter(
     (m) =>
-      m.role === 'user' ||
-      Boolean(m.content?.trim()) ||
-      Boolean(m.order_status) ||
-      Boolean(m.service_notice)
+      m &&
+      typeof m === 'object' &&
+      (m.role === 'user' ||
+        Boolean(m.content?.trim()) ||
+        Boolean(m.order_status) ||
+        Boolean(m.service_notice))
   );
 }
 
-export function loadSavedMessages(): ChatMessage[] {
+export function loadSavedMessages(userId: string | null): ChatMessage[] {
+  if (!userId) return [];
   try {
-    const raw = localStorage.getItem(CHAT_MESSAGES_KEY);
+    const raw = localStorage.getItem(chatMessagesKey(userId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -26,37 +34,82 @@ export function loadSavedMessages(): ChatMessage[] {
   }
 }
 
-export function useChat(token: string | null) {
+export function useChat(token: string | null, userId: string | null) {
   const [messages, setMessages] = useState<ChatMessage[]>(() =>
-    token ? loadSavedMessages() : []
+    token && userId ? loadSavedMessages(userId) : []
   );
   const [conversationId, setConversationId] = useState<string | null>(() =>
-    localStorage.getItem(CONVERSATION_ID_KEY)
+    token && userId ? localStorage.getItem(conversationIdKey(userId)) : null
   );
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const lastUserIdRef = useRef<string | null>(userId);
+
+  // Re-initialize chat strictly when switching users without wiping live state on null -> userId
+  useEffect(() => {
+    if (!token) {
+      lastUserIdRef.current = null;
+      setMessages([]);
+      setConversationId(null);
+      return;
+    }
+    if (userId && lastUserIdRef.current !== userId) {
+      const switchedUser = lastUserIdRef.current !== null;
+      lastUserIdRef.current = userId;
+      const savedMsgs = loadSavedMessages(userId);
+      const savedCid = localStorage.getItem(conversationIdKey(userId));
+      if (switchedUser) {
+        setMessages(savedMsgs);
+        setConversationId(savedCid);
+      } else {
+        if (savedMsgs.length > 0) {
+          setMessages((prev) => (prev.length > 0 ? prev : savedMsgs));
+        }
+        if (savedCid) {
+          setConversationId((prev) => prev ?? savedCid);
+        }
+      }
+    }
+  }, [token, userId]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || !userId) return;
     try {
-      localStorage.setItem(CHAT_MESSAGES_KEY, JSON.stringify(messages.slice(-60)));
+      localStorage.setItem(chatMessagesKey(userId), JSON.stringify(messages.slice(-60)));
     } catch {
       // ignore storage quota errors
     }
-  }, [messages, token]);
+  }, [messages, token, userId]);
+
+  const persistConversationId = useCallback(
+    (cid: string | null) => {
+      setConversationId(cid);
+      if (!userId) return;
+      if (cid) {
+        localStorage.setItem(conversationIdKey(userId), cid);
+      } else {
+        localStorage.removeItem(conversationIdKey(userId));
+      }
+    },
+    [userId]
+  );
 
   const resetChatState = useCallback(() => {
-    localStorage.removeItem(CONVERSATION_ID_KEY);
-    localStorage.removeItem(CHAT_MESSAGES_KEY);
+    if (userId) {
+      localStorage.removeItem(conversationIdKey(userId));
+      localStorage.removeItem(chatMessagesKey(userId));
+    }
+    localStorage.removeItem('twiggy_conversation_id');
+    localStorage.removeItem('twiggy_chat_messages');
     setMessages([]);
     setConversationId(null);
-  }, []);
+  }, [userId]);
 
   return {
     messages,
     setMessages,
     conversationId,
-    setConversationId,
+    setConversationId: persistConversationId,
     input,
     setInput,
     sending,
@@ -64,4 +117,3 @@ export function useChat(token: string | null) {
     resetChatState,
   };
 }
-
