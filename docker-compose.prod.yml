@@ -1,0 +1,52 @@
+# Production Docker Compose for Oracle Cloud Always Free VM (backend + Caddy HTTPS)
+# Database uses your external managed Neon PostgreSQL via DATABASE_URL in .env.
+#
+# Usage on Oracle VM:
+#   cp .env.example .env   # fill ENVIRONMENT=production, DATABASE_URL, SECRET_KEY, CORS_ORIGINS, LLM keys
+#   export API_DOMAIN=api.yourdomain.com   # or <VM_PUBLIC_IP>.sslip.io for free instant HTTPS
+#   docker compose -f docker-compose.prod.yml up -d --build
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: cravely_backend_prod
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ENVIRONMENT: production
+      DATASET_DIR: /app/data
+      PORT: "8000"
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: cravely_caddy_prod
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
+

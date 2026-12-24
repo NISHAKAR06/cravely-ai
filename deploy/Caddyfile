@@ -1,0 +1,19 @@
+# Automatic HTTPS reverse proxy for Cravely AI backend & /mcp
+# Set API_DOMAIN=<your-domain> or <VM_PUBLIC_IP>.sslip.io in .env
+
+{$API_DOMAIN} {
+	encode gzip
+
+	reverse_proxy backend:8000 {
+		# Disable buffering so SSE chat & order status streams arrive in real time
+		flush_interval -1
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
+
