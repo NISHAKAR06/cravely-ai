@@ -25,7 +25,8 @@
 | Silent restaurant switch & duplicate-order loop | `replace_cart_if_different_restaurant` guarded; `LATEST ORDER` context + duplicate-order guard (`genie.py`) |
 | Neon Postgres latency bottleneck | 45s SHA-256 token cache + 5-min `last_used_at` throttle + 120s city catalog & menu cache + bounded asyncpg pool (`GET /profile`: `1,199 ms → 37 ms`, `GET /restaurants`: `3,324 ms → 38 ms`) |
 | `mypy` type errors (was 20 errors) | `uv run mypy app` → **`Success: no issues found in 25 source files`** |
-| Manual food ordering, chat history & profile management | Extracted `BrandMark`, `LandingPage` (`/`), `utils/router.ts` (auth-guarded History API routes: `/`, `/login`, `/signup`, `/sandbox`, `/app/*`), `Sidebar`, `ChatHistoryView` (search/open/delete), `RestaurantsView` (`Home`, `Restaurants`, `Favourites`), `OrdersView`, `ProfileView` (editable name, preferences & Argon2id password change) |
+| Manual food ordering, chat history & profile management | Extracted `BrandMark`, `LandingPage` (`/`), `utils/router.ts` (auth-guarded History API routes: `/`, `/login`, `/signup`, `/sandbox`, `/app/*`), `Sidebar`, `ChatHistoryView` (search/open/delete), `RestaurantsView` (`Home`, `Restaurants`, `Favourites`), `OrdersView`, `LiveOrderCard`, `McpTokenModal`, `ProfileView` (editable name, preferences & Argon2id password change) |
+| Customer-facing `Step Sim` controls removed | Removed from `LiveOrderCard.tsx` and `OrdersView.tsx`; orders advance automatically via the backend simulator (`POST /api/v1/simulator/tick` stays available strictly for authorized testing/admin) |
 | Deployment configuration blueprints | Added `docker-compose.prod.yml` + `deploy/Caddyfile` (Oracle Cloud Always Free VM), `render.yaml` (backend Docker Blueprint), and `frontend/vercel.json` (SPA rewrites + security headers) |
 | Documentation consolidation | All 10 docs organized neatly under `docs/`; `README.md` at repo root |
 
@@ -35,7 +36,8 @@
 
 | Item | Status & Notes |
 |---|---|
-| `frontend/src/App.tsx` modularization | Major views extracted (`Sidebar`, `ChatHistoryView`, `RestaurantsView`, `OrdersView`, `ProfileView`, `ApiKeysModal`, `SimpleMarkdown`, `BrandMark`); `useAuth` / `useChat` / `useCart` hooks can be extracted incrementally in a follow-up without churn. |
+| `frontend/src/App.tsx` modularization | Extracted `Sidebar`, `LandingPage`, `ChatHistoryView`, `RestaurantsView`, `OrdersView`, `LiveOrderCard`, `McpTokenModal`, `ProfileView`, `ApiKeysModal`, `SimpleMarkdown`, `BrandMark`, and custom hooks `useAuth`, `useCart`, `useOrders`, `useChat` (`frontend/src/hooks/`). |
+| **Playwright** E2E suite in CI | `@playwright/test` installed in `frontend/package.json` (`npm run test:e2e`), specs at `frontend/e2e/app.spec.ts`, and `e2e` job configured in `.github/workflows/ci.yml`. |
 | `ruff` formatting & `B008` warnings | Functional issues cleared and `mypy` is `0` errors; cosmetic `E501` line-length & FastAPI `Depends()` `B008` remain non-blocking. |
 | Eval telemetry `provider: "unknown"` on intent #1 | Occurred when `MAX_TOOL_ROUNDS` fallback emitted text before updating `used_provider`; deterministic fast-paths now explicitly label `provider`. |
 
@@ -45,7 +47,7 @@
 
 | Item | Reason |
 |---|---|
-| Automated **Playwright** E2E suite in CI | Not yet added as a Node/CI dependency; end-to-end browser QA passes (8 suites) were executed interactively against `http://localhost:5173`. |
+| **Playwright** E2E suite added (`frontend/playwright.config.ts`, `frontend/e2e/app.spec.ts`) | Specs authored covering landing, auth guards, sandbox->menu->cart->preview, no `Step Sim`, and MCP token modal; requires installing `@playwright/test` + Chromium browser to run in CI. |
 | Structured Pydantic `outputSchema` on FastMCP tool decorators | Tools return validated JSON payloads; adding strict MCP `outputSchema` annotations is optional for v2. |
 
 ---

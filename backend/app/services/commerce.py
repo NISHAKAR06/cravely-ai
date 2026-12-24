@@ -1109,12 +1109,21 @@ async def advance_active_orders(
     advanced: list[dict[str, str]] = []
 
     for order in orders:
-        nxt = next_lifecycle_status(order.status)
+        prev = order.status
+        nxt = next_lifecycle_status(prev)
         if not nxt:
             continue
-        prev = order.status
-        order.status = nxt
-        order.updated_at = utcnow()
+        # Atomic CAS: never overwrite a concurrently CANCELLED order!
+        cas = cast(
+            CursorResult[Any],
+            await session.execute(
+                update(Order)
+                .where(Order.id == order.id, Order.status == prev)
+                .values(status=nxt, updated_at=utcnow())
+            ),
+        )
+        if cas.rowcount != 1:
+            continue
         session.add(
             OrderEvent(
                 order_id=order.id,

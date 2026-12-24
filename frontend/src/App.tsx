@@ -2,13 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
-  Check,
   CheckCircle2,
   ChefHat,
   ChevronDown,
   ChevronRight,
   Clock,
-  Copy,
   KeyRound,
   Loader2,
   LogOut,
@@ -32,10 +30,21 @@ import { BrandMark } from './components/BrandMark';
 import { ChatHistoryView } from './components/history/ChatHistoryView';
 import { LandingPage } from './components/landing/LandingPage';
 import { Sidebar } from './components/layout/Sidebar';
+import { McpTokenModal } from './components/modals/McpTokenModal';
+import { LiveOrderCard } from './components/orders/LiveOrderCard';
 import { OrdersView } from './components/orders/OrdersView';
 import { ProfileView } from './components/profile/ProfileView';
 import { RestaurantsView } from './components/restaurants/RestaurantsView';
 import { SimpleMarkdown } from './components/SimpleMarkdown';
+import {
+  CHAT_MESSAGES_KEY,
+  loadSavedMessages,
+  PROFILE_CACHE_KEY,
+  useAuth,
+  useCart,
+  useChat,
+  useOrders,
+} from './hooks';
 import {
   authTabToPath,
   getSafeNextPath,
@@ -50,10 +59,8 @@ import type {
   CartState,
   ChatMessage,
   NavPage,
-  OrderPreview,
   OrderRecord,
   ToolTraceEntry,
-  UserProfile,
 } from './types';
 
 const ALLERGEN_OPTIONS = ['peanut', 'dairy', 'gluten', 'soy', 'egg', 'shellfish', 'tree_nut'];
@@ -68,40 +75,7 @@ const QUICK_PROMPTS = [
   'What is in my cart?',
 ];
 
-const CHAT_MESSAGES_KEY = 'twiggy_chat_messages';
-const PROFILE_CACHE_KEY = 'twiggy_profile_cache';
-const ORDERS_CACHE_KEY = 'twiggy_orders_cache';
-const CART_CACHE_KEY = 'twiggy_cart_cache';
 const ACTIVE_PAGE_KEY = 'twiggy_active_page';
-
-function loadCachedProfile(): UserProfile | null {
-  try {
-    const raw = localStorage.getItem(PROFILE_CACHE_KEY);
-    return raw ? (JSON.parse(raw) as UserProfile) : null;
-  } catch {
-    return null;
-  }
-}
-
-function loadCachedOrders(): OrderRecord[] {
-  try {
-    const raw = localStorage.getItem(ORDERS_CACHE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as OrderRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadCachedCart(): CartState | null {
-  try {
-    const raw = localStorage.getItem(CART_CACHE_KEY);
-    return raw ? (JSON.parse(raw) as CartState) : null;
-  } catch {
-    return null;
-  }
-}
 
 function loadActivePage(): NavPage {
   try {
@@ -115,54 +89,41 @@ function loadActivePage(): NavPage {
   return 'chat';
 }
 
-function loadSavedMessages(): ChatMessage[] {
-  try {
-    const raw = localStorage.getItem(CHAT_MESSAGES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    // Never restore blank/empty assistant placeholder bubbles
-    return parsed.filter(
-      (m: ChatMessage) =>
-        m.role === 'user' || Boolean(m.content?.trim()) || Boolean(m.order_status) || Boolean(m.service_notice)
-    );
-  } catch {
-    return [];
-  }
-}
-
 export default function App() {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('twiggy_token'));
-  const [profile, setProfile] = useState<UserProfile | null>(() =>
-    localStorage.getItem('twiggy_token') ? loadCachedProfile() : null
-  );
-  const [profileLoading, setProfileLoading] = useState<boolean>(() =>
-    Boolean(localStorage.getItem('twiggy_token') && !loadCachedProfile())
-  );
-  const [cart, setCart] = useState<CartState | null>(() =>
-    localStorage.getItem('twiggy_token') ? loadCachedCart() : null
-  );
-  const [orders, setOrders] = useState<OrderRecord[]>(() =>
-    localStorage.getItem('twiggy_token') ? loadCachedOrders() : []
-  );
-  const [activeOrder, setActiveOrder] = useState<OrderRecord | null>(() => {
-    if (!localStorage.getItem('twiggy_token')) return null;
-    const cached = loadCachedOrders();
-    return cached.length > 0 && cached[0].status !== 'CANCELLED' ? cached[0] : null;
-  });
-  const [preview, setPreview] = useState<OrderPreview | null>(null);
-  const [highValueAck, setHighValueAck] = useState(false);
-
-  const [messages, setMessages] = useState<ChatMessage[]>(() =>
-    localStorage.getItem('twiggy_token') ? loadSavedMessages() : []
-  );
-  const [conversationId, setConversationId] = useState<string | null>(() =>
-    localStorage.getItem('twiggy_conversation_id')
-  );
-  const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
-  const [cartBusy, setCartBusy] = useState(false);
-  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
+  const {
+    token,
+    profile,
+    setProfile,
+    profileLoading,
+    setProfileLoading,
+    setSession,
+    clearSession,
+  } = useAuth();
+  const {
+    cart,
+    setCart,
+    preview,
+    setPreview,
+    highValueAck,
+    setHighValueAck,
+    cartBusy,
+    setCartBusy,
+    previewNotice,
+    setPreviewNotice,
+    resetCartState,
+  } = useCart(token);
+  const { orders, setOrders, activeOrder, setActiveOrder, resetOrdersState } = useOrders(token);
+  const {
+    messages,
+    setMessages,
+    conversationId,
+    setConversationId,
+    input,
+    setInput,
+    sending,
+    setSending,
+    resetChatState,
+  } = useChat(token);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
@@ -189,11 +150,6 @@ export default function App() {
   const [clientApiKeys, setClientApiKeys] = useState<api.ClientApiKeys>(() =>
     api.loadClientApiKeys()
   );
-  const [mcpToken, setMcpToken] = useState<string | null>(null);
-  const [mcpTokenExpiresAt, setMcpTokenExpiresAt] = useState<string | null>(null);
-  const [mcpTokenLoading, setMcpTokenLoading] = useState(false);
-  const [mcpTokenError, setMcpTokenError] = useState<string | null>(null);
-  const [mcpCopied, setMcpCopied] = useState<'token' | 'config' | null>(null);
   const [authTab, setAuthTab] = useState<'sandbox' | 'login' | 'signup'>(() => {
     if (typeof window !== 'undefined') {
       return pathToAuthTab(window.location.pathname) ?? 'login';
@@ -213,33 +169,6 @@ export default function App() {
   });
 
   const chatEndRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!token) return;
-    try {
-      localStorage.setItem(ORDERS_CACHE_KEY, JSON.stringify(orders.slice(0, 30)));
-    } catch {
-      // ignore
-    }
-  }, [orders, token]);
-
-  useEffect(() => {
-    if (!token || !cart) return;
-    try {
-      localStorage.setItem(CART_CACHE_KEY, JSON.stringify(cart));
-    } catch {
-      // ignore
-    }
-  }, [cart, token]);
-
-  useEffect(() => {
-    if (!token) return;
-    try {
-      localStorage.setItem(CHAT_MESSAGES_KEY, JSON.stringify(messages.slice(-60)));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [messages, token]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -339,9 +268,7 @@ export default function App() {
         }
       } catch (err) {
         if (!cancelled && err instanceof api.ApiError && err.status === 401) {
-          localStorage.removeItem('twiggy_token');
-          localStorage.removeItem(PROFILE_CACHE_KEY);
-          setToken(null);
+          clearSession();
         }
       } finally {
         if (!cancelled) setProfileLoading(false);
@@ -536,33 +463,11 @@ export default function App() {
     return unsubscribe;
   }, [token, activeOrder?.order_id, activeOrder?.status]);
 
-  const persistToken = (newToken: string, initialUser?: UserProfile) => {
-    localStorage.setItem('twiggy_token', newToken);
-    localStorage.removeItem('twiggy_conversation_id');
-    localStorage.removeItem(CHAT_MESSAGES_KEY);
-    localStorage.removeItem(ORDERS_CACHE_KEY);
-    localStorage.removeItem(CART_CACHE_KEY);
-    if (initialUser) {
-      try {
-        localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(initialUser));
-      } catch {
-        // ignore
-      }
-      setProfile(initialUser);
-      setProfileLoading(false);
-    } else {
-      localStorage.removeItem(PROFILE_CACHE_KEY);
-      setProfile(null);
-      setProfileLoading(true);
-    }
-    setToken(newToken);
-    setOrders([]);
-    setCart(null);
-    setActiveOrder(null);
-    setMessages([]);
-    setConversationId(null);
-    setPreview(null);
-    setPreviewNotice(null);
+  const persistToken = (newToken: string, initialUser?: Parameters<typeof setSession>[1]) => {
+    resetChatState();
+    resetCartState();
+    resetOrdersState();
+    setSession(newToken, initialUser);
     setErrorBanner(null);
     announcedStatusesRef.current.clear();
     const dest = getSafeNextPath() || '/app/chat';
@@ -625,23 +530,12 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('twiggy_token');
-    localStorage.removeItem('twiggy_conversation_id');
-    localStorage.removeItem(CHAT_MESSAGES_KEY);
-    localStorage.removeItem(PROFILE_CACHE_KEY);
-    localStorage.removeItem(ORDERS_CACHE_KEY);
-    localStorage.removeItem(CART_CACHE_KEY);
+    clearSession();
+    resetChatState();
+    resetCartState();
+    resetOrdersState();
     localStorage.removeItem(ACTIVE_PAGE_KEY);
-    setToken(null);
-    setProfile(null);
     setActivePage('chat');
-    setCart(null);
-    setOrders([]);
-    setActiveOrder(null);
-    setPreview(null);
-    setPreviewNotice(null);
-    setMessages([]);
-    setConversationId(null);
     announcedStatusesRef.current.clear();
     chatOrderIdsRef.current.clear();
     navigateTo('/', true);
@@ -862,21 +756,6 @@ export default function App() {
     } finally {
       actionInFlightRef.current = false;
       setCartBusy(false);
-    }
-  };
-
-  const handleGenerateMcpToken = async () => {
-    if (!token || mcpTokenLoading) return;
-    setMcpTokenLoading(true);
-    setMcpTokenError(null);
-    try {
-      const res = await api.issueMcpToken(token);
-      setMcpToken(res.token);
-      setMcpTokenExpiresAt(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString());
-    } catch (err) {
-      setMcpTokenError((err as Error).message);
-    } finally {
-      setMcpTokenLoading(false);
     }
   };
 
@@ -1821,151 +1700,32 @@ export default function App() {
             )}
           </section>
 
-          {/* Live Order Tracker — ONLY shown while an order is actively in progress */}
-          {activeOrder &&
-            !['DELIVERED', 'CANCELLED'].includes(activeOrder.status) && (() => {
-            const isCancelled = false;
-            const isDelivered = false;
-            const currentIdx = ORDER_STEPS.indexOf(activeOrder.status);
-            const lastEvent =
-              activeOrder.timeline && activeOrder.timeline.length > 0
-                ? activeOrder.timeline[activeOrder.timeline.length - 1]
-                : null;
-            const lastUpdatedLabel = lastEvent?.timestamp
-              ? new Date(lastEvent.timestamp).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })
-              : null;
-            const etaMin = Math.max(10, Math.floor((activeOrder.eta_minutes - 5) / 5) * 5);
-            const etaMax = Math.ceil((activeOrder.eta_minutes + 5) / 5) * 5;
-
-            return (
-            <section className="rounded-3xl border border-[#e0e3e7] bg-white p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#1f1f1f] flex items-center gap-2">
-                  <Truck className="h-4 w-4 text-[#0d55d4]" />
-                  Live Order
-                </h3>
-                {!isDelivered && !isCancelled && token && (
-                  <button
-                    onClick={() => api.tickSimulator(token)}
-                    className="text-[11px] px-2.5 py-1 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-[#07327c] font-medium cursor-pointer"
-                    title="Advance simulator one step"
-                  >
-                    Step Sim
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-start justify-between gap-2 text-xs">
-                <div>
-                  <div className="font-semibold text-[#1f1f1f]">
-                    {activeOrder.restaurant_name}{' '}
-                    <span className="font-mono text-[10px] font-normal text-[#828485]">
-                      {shortIdLabel(activeOrder.order_id, 'ord_')}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[#5f6368] mt-0.5">
-                    {isDelivered
-                      ? 'Delivered'
-                      : isCancelled
-                        ? 'Order cancelled'
-                        : `Est. ${etaMin}–${etaMax} min`}
-                    {lastUpdatedLabel && ` · Updated ${lastUpdatedLabel}`}
-                  </div>
-                </div>
-                <span className="font-semibold text-[#1f1f1f] shrink-0">
-                  ₹{activeOrder.total_inr}
-                </span>
-              </div>
-
-              <div className="pt-1">
-                {ORDER_STEPS.map((step, i) => {
-                  const completed =
-                    !isCancelled && (isDelivered || i < currentIdx);
-                  const active = !isCancelled && !isDelivered && i === currentIdx;
-                  const isLast = i === ORDER_STEPS.length - 1;
-                  return (
-                    <div key={step} className="flex items-start gap-2.5 text-xs">
-                      <div className="flex flex-col items-center">
-                        {completed ? (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                        ) : active ? (
-                          <span className="h-4 w-4 rounded-full bg-[#0d55d4]/15 flex items-center justify-center shrink-0">
-                            <span className="h-2.5 w-2.5 rounded-full bg-[#0d55d4]" />
-                          </span>
-                        ) : (
-                          <span className="h-4 w-4 flex items-center justify-center shrink-0">
-                            <span className="h-2 w-2 rounded-full bg-[#d0d5dd]" />
-                          </span>
-                        )}
-                        {!isLast && (
-                          <span
-                            className={`w-[2px] h-4 my-0.5 rounded-full ${
-                              completed ? 'bg-emerald-500/70' : 'bg-[#e0e3e7]'
-                            }`}
-                          />
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 leading-4 pb-2">
-                        <span
-                          className={
-                            completed
-                              ? 'text-emerald-800 font-medium'
-                              : active
-                                ? 'text-[#07327c] font-semibold'
-                                : 'text-[#828485]'
-                          }
-                        >
-                          {step.replace(/_/g, ' ')}
-                        </span>
-                        {active && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-[#0d55d4]/10 text-[#0d55d4] text-[9px] font-semibold uppercase">
-                            Now
-                          </span>
-                        )}
-                      </div>
-                    </div>
+          {/* Live Order Tracker — active orders only, automatic backend SSE progression */}
+          {activeOrder && (
+            <LiveOrderCard
+              order={activeOrder}
+              busy={cartBusy}
+              onCancel={async (orderId) => {
+                if (!token || actionInFlightRef.current) return;
+                actionInFlightRef.current = true;
+                setCartBusy(true);
+                setErrorBanner(null);
+                try {
+                  const updated = await api.cancelOrder(token, orderId);
+                  setActiveOrder(updated);
+                  setOrders((prev) =>
+                    prev.map((o) => (o.order_id === updated.order_id ? updated : o))
                   );
-                })}
-                {isCancelled && (
-                  <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-50 border border-red-200 text-xs text-[#b3261e] font-semibold">
-                    <XCircle className="h-3.5 w-3.5" />
-                    CANCELLED
-                  </div>
-                )}
-              </div>
-              {['PLACED', 'ACCEPTED'].includes(activeOrder.status) && token && (
-                <button
-                  disabled={cartBusy}
-                  onClick={async () => {
-                    if (actionInFlightRef.current) return;
-                    actionInFlightRef.current = true;
-                    setCartBusy(true);
-                    setErrorBanner(null);
-                    try {
-                      const updated = await api.cancelOrder(token, activeOrder.order_id);
-                      setActiveOrder(updated);
-                      setOrders((prev) =>
-                        prev.map((o) => (o.order_id === updated.order_id ? updated : o))
-                      );
-                      announceOrderStatusOnce(updated);
-                    } catch (err) {
-                      setErrorBanner((err as Error).message);
-                    } finally {
-                      actionInFlightRef.current = false;
-                      setCartBusy(false);
-                    }
-                  }}
-                  className="w-full py-2 rounded-full border border-red-200 text-[#b3261e] hover:bg-red-50 disabled:opacity-40 text-xs font-medium cursor-pointer disabled:cursor-not-allowed transition"
-                >
-                  {cartBusy ? 'Cancelling…' : 'Cancel Order'}
-                </button>
-              )}
-            </section>
-            );
-          })()}
+                  announceOrderStatusOnce(updated);
+                } catch (err) {
+                  setErrorBanner((err as Error).message);
+                } finally {
+                  actionInFlightRef.current = false;
+                  setCartBusy(false);
+                }
+              }}
+            />
+          )}
 
           {/* Recent Orders (completed/cancelled or other past orders) */}
           {orders.length > 0 && (
@@ -2035,100 +1795,12 @@ export default function App() {
       </div>
 
       {/* MCP Token Modal */}
-      {showProfileModal && (
-        <div className="fixed inset-0 bg-[#1f1f1f]/35 backdrop-blur-[2px] flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-md rounded-3xl border border-[#e0e3e7] bg-white p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[#1f1f1f]">Connect External MCP Client</h3>
-              <button
-                onClick={() => setShowProfileModal(false)}
-                className="p-1.5 rounded-full hover:bg-[#f0f4f9] text-[#5f6368] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[#5f6368] leading-relaxed">
-              Generate a bearer token scoped to your diet &amp; allergen profile for Claude Desktop,
-              Cursor, or MCP Inspector.
-            </p>
-            {mcpTokenError && (
-              <div className="rounded-2xl border border-red-200 bg-red-50 p-2.5 text-xs text-[#b3261e] flex items-center gap-2">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                {mcpTokenError}
-              </div>
-            )}
-            <button
-              onClick={handleGenerateMcpToken}
-              disabled={mcpTokenLoading}
-              className="w-full py-2.5 rounded-full bg-[#0d55d4] hover:bg-[#07327c] disabled:opacity-60 text-white text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer disabled:cursor-not-allowed"
-            >
-              {mcpTokenLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {mcpTokenLoading
-                ? 'Generating token…'
-                : mcpToken
-                  ? 'Regenerate 7-Day MCP Token'
-                  : 'Generate 7-Day MCP Token'}
-            </button>
-            {mcpToken && mcpTokenExpiresAt && (
-              <p className="text-[11px] text-[#5f6368] text-center">
-                Expires {new Date(mcpTokenExpiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
-              </p>
-            )}
-            {mcpToken && (() => {
-              const mcpUrl = api.getMcpEndpointUrl();
-              const mcpConfigJson = JSON.stringify(
-                {
-                  mcpServers: {
-                    'twiggy-genie': {
-                      url: mcpUrl,
-                      headers: { Authorization: `Bearer ${mcpToken}` },
-                    },
-                  },
-                },
-                null,
-                2
-              );
-              const handleCopy = async (kind: 'token' | 'config', text: string) => {
-                await navigator.clipboard.writeText(text);
-                setMcpCopied(kind);
-                setTimeout(() => setMcpCopied(null), 1800);
-              };
-              return (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('token', mcpToken)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-[11px] font-medium text-[#1f1f1f] transition cursor-pointer"
-                    >
-                      {mcpCopied === 'token' ? (
-                        <Check className="h-3 w-3 text-emerald-600" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
-                      {mcpCopied === 'token' ? 'Token Copied' : 'Copy Token'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('config', mcpConfigJson)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0d55d4]/10 hover:bg-[#0d55d4]/15 border border-[#0d55d4]/25 text-[11px] font-medium text-[#07327c] transition cursor-pointer"
-                    >
-                      {mcpCopied === 'config' ? (
-                        <Check className="h-3 w-3 text-emerald-600" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
-                      {mcpCopied === 'config' ? 'Config Copied' : 'Copy JSON'}
-                    </button>
-                  </div>
-                  <pre className="p-3.5 rounded-2xl bg-[#f8fafd] border border-[#e0e3e7] text-[11px] font-mono text-[#07327c] overflow-x-auto">
-                    {mcpConfigJson}
-                  </pre>
-                </div>
-              );
-            })()}
-          </div>
-        </div>
+      {token && (
+        <McpTokenModal
+          open={showProfileModal}
+          token={token}
+          onClose={() => setShowProfileModal(false)}
+        />
       )}
 
       <ApiKeysModal

@@ -31,7 +31,8 @@ cd frontend && npm run build
 | `evals/test_hidden_mcp.py` (live production `/mcp` 15 traps on Render) | **15 / 15 PASSED** (`https://cravely-ai-backend.onrender.com/mcp`) |
 | `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED (`100.0%`) · 0 violations · avg 2.48 tool calls · avg 24,297 ms · P95 38,382 ms · `$0.03255` (`~$0.0013`/intent)** |
 | End-to-End Browser QA (8 suites on `http://localhost:5173`) | **8 / 8 PASSED** (0 JS console errors, 0 React warnings; post-signup `ApiError` race caught & fixed) |
-| Menu-to-Order Browser QA (inline `−/+`, allergens, preview, 3-state tracker, `Recent Orders`) | **PASSED** (0 console errors; caught & fixed menu header `NaN` ETA range) |
+| Final Local Browser QA (9 checks on `http://localhost:5173`) | **9 / 9 verified** (0 console errors, 0 React warnings, 145/145 network OK; caught & fixed simulator `CANCELLED` overwrite race via atomic CAS) |
+| Playwright E2E smoke suite (`npm run test:e2e`, Chromium) | **4 / 4 PASSED (`4.7s`)** (landing, auth guard, sandbox → menu → cart → preview → no `Step Sim`, MCP token modal) |
 | `frontend npm run build` | Clean production bundle |
 
 ## Remaining Automated Coverage Opportunity

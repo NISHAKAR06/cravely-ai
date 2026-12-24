@@ -93,7 +93,7 @@ def upgrade() -> None:
         sa.Column("rating", sa.Float(), nullable=False),
         sa.Column("is_available", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.CheckConstraint("price >= 0", name="ck_dish_price"),
-        sa.CheckConstraint("spice_level >= 1 AND spice_level <= 5", name="ck_dish_spice"),
+        sa.CheckConstraint("spice_level >= 0 AND spice_level <= 5", name="ck_dish_spice"),
         sa.CheckConstraint("rating >= 0 AND rating <= 5", name="ck_dish_rating"),
     )
 

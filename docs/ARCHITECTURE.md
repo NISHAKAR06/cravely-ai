@@ -89,6 +89,8 @@ Therefore, `place_order` **physically cannot succeed** unless it receives a serv
 
 ## 5. Database ER Diagram
 
+See [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) for the full Neon PostgreSQL table/column reference and ER diagrams (`assets/schema-public.jpg` and `assets/schema-neon-auth.jpg`).
+
 ```mermaid
 erDiagram
   USERS ||--|| USER_PROFILES : has

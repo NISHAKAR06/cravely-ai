@@ -109,31 +109,29 @@ async def seed_database(
         )
 
     dialect_name = session.get_bind().dialect.name
+    rest_batch = 50 if dialect_name == "sqlite" else len(restaurant_rows)
+    dish_batch = 60 if dialect_name == "sqlite" else 500
 
-    await session.execute(
-        _upsert_stmt(
-            dialect_name,
-            Restaurant,
-            restaurant_rows,
-            [
-                "name",
-                "city",
-                "cuisine",
-                "raw_description",
-                "sanitized_description",
-                "injection_detected",
-                "injection_rules",
-                "lat",
-                "lng",
-                "rating",
-                "open_hours",
-                "is_open",
-                "price_band",
-            ],
-        )
-    )
+    rest_update_cols = [
+        "name",
+        "city",
+        "cuisine",
+        "raw_description",
+        "sanitized_description",
+        "injection_detected",
+        "injection_rules",
+        "lat",
+        "lng",
+        "rating",
+        "open_hours",
+        "is_open",
+        "price_band",
+    ]
+    for i in range(0, len(restaurant_rows), max(1, rest_batch)):
+        r_chunk = restaurant_rows[i : i + max(1, rest_batch)]
+        await session.execute(_upsert_stmt(dialect_name, Restaurant, r_chunk, rest_update_cols))
 
-    # Chunk dishes in batches of 500 to stay well under driver parameter limits
+    # Chunk dishes conservatively on SQLite (param limits) and 500 on PostgreSQL
     dish_update_cols = [
         "restaurant_id",
         "name",
@@ -146,8 +144,8 @@ async def seed_database(
         "rating",
         "is_available",
     ]
-    for i in range(0, len(dish_rows), 500):
-        chunk = dish_rows[i : i + 500]
+    for i in range(0, len(dish_rows), dish_batch):
+        chunk = dish_rows[i : i + dish_batch]
         await session.execute(_upsert_stmt(dialect_name, Dish, chunk, dish_update_cols))
 
     await session.commit()
