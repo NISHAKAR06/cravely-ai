@@ -1,6 +1,5 @@
 import {
   ArrowRight,
-  KeyRound,
   Lock,
   MessageSquare,
   ShieldCheck,
@@ -13,8 +12,6 @@ import { BrandMark } from '../BrandMark';
 
 interface LandingPageProps {
   onNavigateAuth: (tab: 'login' | 'signup' | 'sandbox') => void;
-  onOpenApiKeys: () => void;
-  hasApiKey: boolean;
 }
 
 const SAMPLE_REQUESTS = [
@@ -55,7 +52,7 @@ const FEATURES = [
     Icon: Lock,
     title: 'Injection & Replay Defense',
     description:
-      'Catalog text is sanitized and XML-fenced against prompt injections. Single-use SHA-256 confirmation IDs expire in 5 minutes and prevent replay or duplicate orders.',
+      'Restaurant and menu content is treated as untrusted input. Secure, time-limited, single-use order confirmations protect against unauthorized and duplicate orders.',
   },
   {
     Icon: Truck,
@@ -86,54 +83,58 @@ const STEPS = [
   },
 ];
 
-export function LandingPage({ onNavigateAuth, onOpenApiKeys, hasApiKey }: LandingPageProps) {
+export function LandingPage({ onNavigateAuth }: LandingPageProps) {
   return (
     <div className="min-h-screen bg-white text-[#1f1f1f] flex flex-col">
       {/* Sticky Top Navbar */}
       <header className="sticky top-0 z-30 h-16 border-b border-[#e0e3e7] bg-white/95 backdrop-blur-sm">
-        <div className="h-full max-w-[1280px] mx-auto px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
+        <div className="h-full max-w-[1280px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
+          <a
+            href="#top"
+            className="flex items-center gap-2.5 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0d55d4] shrink-0"
+          >
             <BrandMark size="sm" />
-            <span className="text-[16px] font-semibold tracking-tight text-[#1f1f1f]">
+            <span className="text-[15px] sm:text-[16px] font-semibold tracking-tight text-[#1f1f1f]">
               Cravely AI <span className="font-normal text-[#5f6368]">· Twiggy Genie</span>
             </span>
-          </div>
+          </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-[#5f6368]">
-            <a href="#features" className="hover:text-[#1f1f1f] transition">
+          <nav
+            aria-label="Landing navigation"
+            className="hidden md:flex items-center gap-6 text-xs font-medium text-[#5f6368]"
+          >
+            <a
+              href="#features"
+              className="hover:text-[#1f1f1f] rounded-full px-2 py-1 focus-visible:outline-2 focus-visible:outline-[#0d55d4] transition"
+            >
               Features
             </a>
-            <a href="#how-it-works" className="hover:text-[#1f1f1f] transition">
+            <a
+              href="#how-it-works"
+              className="hover:text-[#1f1f1f] rounded-full px-2 py-1 focus-visible:outline-2 focus-visible:outline-[#0d55d4] transition"
+            >
               How it works
             </a>
-            <a href="#cities" className="hover:text-[#1f1f1f] transition">
+            <a
+              href="#cities"
+              className="hover:text-[#1f1f1f] rounded-full px-2 py-1 focus-visible:outline-2 focus-visible:outline-[#0d55d4] transition"
+            >
               Cities &amp; MCP
             </a>
           </nav>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenApiKeys}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-xs font-medium text-[#1f1f1f] transition cursor-pointer"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-[#0d55d4]" />
-              API Keys
-              <span
-                className={`h-2 w-2 rounded-full ${hasApiKey ? 'bg-emerald-500' : 'bg-amber-500'}`}
-              />
-            </button>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onNavigateAuth('login')}
-              className="px-4 py-2 rounded-full text-xs font-medium text-[#07327c] hover:bg-[#f0f4f9] transition cursor-pointer"
+              className="px-3 sm:px-4 py-2 rounded-full text-xs font-medium text-[#07327c] hover:bg-[#f0f4f9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0d55d4] transition cursor-pointer"
             >
               Sign In
             </button>
             <button
               type="button"
               onClick={() => onNavigateAuth('signup')}
-              className="px-4 py-2 rounded-full bg-[#0d55d4] hover:bg-[#07327c] text-white text-xs font-medium shadow-sm transition cursor-pointer"
+              className="px-3.5 sm:px-4 py-2 rounded-full bg-[#0d55d4] hover:bg-[#07327c] text-white text-xs font-medium shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0d55d4] transition cursor-pointer"
             >
               Get Started
             </button>
@@ -141,7 +142,7 @@ export function LandingPage({ onNavigateAuth, onOpenApiKeys, hasApiKey }: Landin
         </div>
       </header>
 
-      <main className="flex-1">
+      <main id="top" className="flex-1">
         {/* Hero Section */}
         <section className="max-w-[1280px] mx-auto px-6 pt-16 pb-14 lg:pt-24 lg:pb-20">
           <div className="grid lg:grid-cols-12 gap-12 items-center">
@@ -232,7 +233,7 @@ export function LandingPage({ onNavigateAuth, onOpenApiKeys, hasApiKey }: Landin
         </section>
 
         {/* Features Grid */}
-        <section id="features" className="border-t border-[#e0e3e7] bg-[#f8fafd] py-16">
+        <section id="features" className="scroll-mt-20 border-t border-[#e0e3e7] bg-[#f8fafd] py-16">
           <div className="max-w-[1280px] mx-auto px-6">
             <div className="max-w-xl mb-10">
               <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1f1f1f]">
@@ -262,7 +263,7 @@ export function LandingPage({ onNavigateAuth, onOpenApiKeys, hasApiKey }: Landin
         </section>
 
         {/* How It Works */}
-        <section id="how-it-works" className="max-w-[1280px] mx-auto px-6 py-16">
+        <section id="how-it-works" className="scroll-mt-20 max-w-[1280px] mx-auto px-6 py-16">
           <div className="max-w-xl mb-10">
             <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1f1f1f]">
               How it works
@@ -289,7 +290,7 @@ export function LandingPage({ onNavigateAuth, onOpenApiKeys, hasApiKey }: Landin
         </section>
 
         {/* Cities & MCP Banner */}
-        <section id="cities" className="max-w-[1280px] mx-auto px-6 pb-20">
+        <section id="cities" className="scroll-mt-20 max-w-[1280px] mx-auto px-6 pb-20">
           <div className="rounded-3xl border border-[#e0e3e7] bg-[#f0f4f9] p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="space-y-3 max-w-xl">
               <h2 className="text-2xl font-semibold tracking-tight text-[#1f1f1f]">
@@ -331,9 +332,11 @@ export function LandingPage({ onNavigateAuth, onOpenApiKeys, hasApiKey }: Landin
       </main>
 
       <footer className="border-t border-[#e0e3e7] bg-white py-6">
-        <div className="max-w-[1280px] mx-auto px-6 flex flex-wrap items-center justify-between gap-3 text-xs text-[#5f6368]">
+        <div className="max-w-[1280px] mx-auto px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#5f6368]">
           <span>Cravely AI · Twiggy Genie</span>
-          <span>Safe AI food ordering across 6 Indian cities</span>
+          <span className="text-[#828485]">
+            Demo environment · Restaurant availability and order statuses are simulated.
+          </span>
         </div>
       </footer>
     </div>

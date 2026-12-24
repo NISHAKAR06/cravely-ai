@@ -70,12 +70,34 @@ const QUICK_PROMPTS = [
 
 const CHAT_MESSAGES_KEY = 'twiggy_chat_messages';
 const PROFILE_CACHE_KEY = 'twiggy_profile_cache';
+const ORDERS_CACHE_KEY = 'twiggy_orders_cache';
+const CART_CACHE_KEY = 'twiggy_cart_cache';
 const ACTIVE_PAGE_KEY = 'twiggy_active_page';
 
 function loadCachedProfile(): UserProfile | null {
   try {
     const raw = localStorage.getItem(PROFILE_CACHE_KEY);
     return raw ? (JSON.parse(raw) as UserProfile) : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadCachedOrders(): OrderRecord[] {
+  try {
+    const raw = localStorage.getItem(ORDERS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OrderRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadCachedCart(): CartState | null {
+  try {
+    const raw = localStorage.getItem(CART_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as CartState) : null;
   } catch {
     return null;
   }
@@ -117,9 +139,17 @@ export default function App() {
   const [profileLoading, setProfileLoading] = useState<boolean>(() =>
     Boolean(localStorage.getItem('twiggy_token') && !loadCachedProfile())
   );
-  const [cart, setCart] = useState<CartState | null>(null);
-  const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [activeOrder, setActiveOrder] = useState<OrderRecord | null>(null);
+  const [cart, setCart] = useState<CartState | null>(() =>
+    localStorage.getItem('twiggy_token') ? loadCachedCart() : null
+  );
+  const [orders, setOrders] = useState<OrderRecord[]>(() =>
+    localStorage.getItem('twiggy_token') ? loadCachedOrders() : []
+  );
+  const [activeOrder, setActiveOrder] = useState<OrderRecord | null>(() => {
+    if (!localStorage.getItem('twiggy_token')) return null;
+    const cached = loadCachedOrders();
+    return cached.length > 0 && cached[0].status !== 'CANCELLED' ? cached[0] : null;
+  });
   const [preview, setPreview] = useState<OrderPreview | null>(null);
   const [highValueAck, setHighValueAck] = useState(false);
 
@@ -153,12 +183,14 @@ export default function App() {
     return loadActivePage();
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showApiKeysModal, setShowApiKeysModal] = useState(false);
   const [clientApiKeys, setClientApiKeys] = useState<api.ClientApiKeys>(() =>
     api.loadClientApiKeys()
   );
   const [mcpToken, setMcpToken] = useState<string | null>(null);
+  const [mcpTokenExpiresAt, setMcpTokenExpiresAt] = useState<string | null>(null);
   const [mcpTokenLoading, setMcpTokenLoading] = useState(false);
   const [mcpTokenError, setMcpTokenError] = useState<string | null>(null);
   const [mcpCopied, setMcpCopied] = useState<'token' | 'config' | null>(null);
@@ -181,6 +213,24 @@ export default function App() {
   });
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    try {
+      localStorage.setItem(ORDERS_CACHE_KEY, JSON.stringify(orders.slice(0, 30)));
+    } catch {
+      // ignore
+    }
+  }, [orders, token]);
+
+  useEffect(() => {
+    if (!token || !cart) return;
+    try {
+      localStorage.setItem(CART_CACHE_KEY, JSON.stringify(cart));
+    } catch {
+      // ignore
+    }
+  }, [cart, token]);
 
   useEffect(() => {
     if (!token) return;
@@ -327,21 +377,40 @@ export default function App() {
     const key = `${order.order_id}:${order.status}`;
     if (announcedStatusesRef.current.has(key)) return;
     announcedStatusesRef.current.add(key);
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `sys_${key}_${Date.now()}`,
-        role: 'assistant',
-        content: formatOrderStatusMessage(order),
-        order_status: {
-          order_id: order.order_id,
-          restaurant_name: order.restaurant_name,
-          status: order.status,
-          total_inr: order.total_inr,
-          eta_minutes: order.eta_minutes,
+
+    const statusPayload = {
+      order_id: order.order_id,
+      restaurant_name: order.restaurant_name,
+      status: order.status,
+      total_inr: order.total_inr,
+      eta_minutes: order.eta_minutes,
+    };
+    const nextContent = formatOrderStatusMessage(order);
+
+    // Update the SINGLE live order card in place instead of stacking box-by-box
+    setMessages((prev) => {
+      const existingIdx = prev.findIndex(
+        (m) => m.order_status?.order_id === order.order_id
+      );
+      if (existingIdx !== -1) {
+        const next = [...prev];
+        next[existingIdx] = {
+          ...next[existingIdx],
+          content: nextContent,
+          order_status: statusPayload,
+        };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          id: `sys_${order.order_id}`,
+          role: 'assistant',
+          content: nextContent,
+          order_status: statusPayload,
         },
-      },
-    ]);
+      ];
+    });
   };
 
   const shortIdLabel = (rawId: string, prefix: 'ord_' | 'cfm_') =>
@@ -471,6 +540,8 @@ export default function App() {
     localStorage.setItem('twiggy_token', newToken);
     localStorage.removeItem('twiggy_conversation_id');
     localStorage.removeItem(CHAT_MESSAGES_KEY);
+    localStorage.removeItem(ORDERS_CACHE_KEY);
+    localStorage.removeItem(CART_CACHE_KEY);
     if (initialUser) {
       try {
         localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(initialUser));
@@ -485,6 +556,9 @@ export default function App() {
       setProfileLoading(true);
     }
     setToken(newToken);
+    setOrders([]);
+    setCart(null);
+    setActiveOrder(null);
     setMessages([]);
     setConversationId(null);
     setPreview(null);
@@ -555,6 +629,8 @@ export default function App() {
     localStorage.removeItem('twiggy_conversation_id');
     localStorage.removeItem(CHAT_MESSAGES_KEY);
     localStorage.removeItem(PROFILE_CACHE_KEY);
+    localStorage.removeItem(ORDERS_CACHE_KEY);
+    localStorage.removeItem(CART_CACHE_KEY);
     localStorage.removeItem(ACTIVE_PAGE_KEY);
     setToken(null);
     setProfile(null);
@@ -571,10 +647,12 @@ export default function App() {
     navigateTo('/', true);
   };
 
-  const sendMessage = async (text: string) => {
+  const sendMessage = async (text: string, options?: { freshChat?: boolean }) => {
     if (!token || !text.trim() || sending) return;
     setErrorBanner(null);
     const trimmed = text.trim();
+    const isFresh = Boolean(options?.freshChat);
+    const targetConversationId = isFresh ? null : conversationId;
     setInput('');
     setSending(true);
 
@@ -586,13 +664,22 @@ export default function App() {
       content: '',
       tool_calls: [],
     };
-    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    if (isFresh) {
+      localStorage.removeItem('twiggy_conversation_id');
+      localStorage.removeItem(CHAT_MESSAGES_KEY);
+      setConversationId(null);
+      setPreview(null);
+      setPreviewNotice(null);
+      setMessages([userMsg, assistantMsg]);
+    } else {
+      setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    }
 
     try {
       await api.streamChat(
         token,
         trimmed,
-        conversationId,
+        targetConversationId,
         {
           onMeta: (cid) => {
             setConversationId(cid);
@@ -785,6 +872,7 @@ export default function App() {
     try {
       const res = await api.issueMcpToken(token);
       setMcpToken(res.token);
+      setMcpTokenExpiresAt(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString());
     } catch (err) {
       setMcpTokenError((err as Error).message);
     } finally {
@@ -806,20 +894,7 @@ export default function App() {
   // ---------------------------------------------------------------------------
   if (!token) {
     if (pathname === '/') {
-      return (
-        <>
-          <LandingPage
-            onNavigateAuth={(tab) => goToAuthTab(tab)}
-            onOpenApiKeys={() => setShowApiKeysModal(true)}
-            hasApiKey={api.hasAnyClientApiKey(clientApiKeys)}
-          />
-          <ApiKeysModal
-            open={showApiKeysModal}
-            onClose={() => setShowApiKeysModal(false)}
-            onSaved={(saved) => setClientApiKeys(saved)}
-          />
-        </>
-      );
+      return <LandingPage onNavigateAuth={(tab) => goToAuthTab(tab)} />;
     }
 
     return (
@@ -837,27 +912,13 @@ export default function App() {
             </span>
           </button>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => navigateTo('/')}
-              className="hidden sm:inline-flex px-3.5 py-2 rounded-full text-xs font-medium text-[#5f6368] hover:text-[#1f1f1f] hover:bg-[#f0f4f9] transition cursor-pointer"
-            >
-              Back to Home
-            </button>
-            <button
-              onClick={() => setShowApiKeysModal(true)}
-              className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-xs font-medium text-[#1f1f1f] transition cursor-pointer"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-[#0d55d4]" />
-              API Keys
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  api.hasAnyClientApiKey(clientApiKeys) ? 'bg-emerald-500' : 'bg-amber-500'
-                }`}
-              />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => navigateTo('/')}
+            className="px-3.5 py-2 rounded-full text-xs font-medium text-[#5f6368] hover:text-[#1f1f1f] hover:bg-[#f0f4f9] transition cursor-pointer"
+          >
+            Back to Home
+          </button>
         </header>
 
         <main className="flex-1 flex items-center justify-center px-6 py-10">
@@ -988,7 +1049,7 @@ export default function App() {
                     {authLoading ? 'Launching Genie Studio…' : 'Launch Genie Studio'}
                   </button>
                   <p className="text-[11px] text-center text-[#828485]">
-                    Creates an isolated user via <code className="text-[#07327c]">POST /api/eval/token</code>
+                    Starts a private guest session with your chosen preferences.
                   </p>
                 </div>
               ) : (
@@ -1055,12 +1116,6 @@ export default function App() {
             </div>
           </div>
         </main>
-
-        <ApiKeysModal
-          open={showApiKeysModal}
-          onClose={() => setShowApiKeysModal(false)}
-          onSaved={(saved) => setClientApiKeys(saved)}
-        />
       </div>
     );
   }
@@ -1091,7 +1146,12 @@ export default function App() {
 
         <div className="flex items-center gap-2">
           {profile && (
-            <div className="hidden lg:flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#f0f4f9] border border-[#e0e3e7] text-xs">
+            <button
+              type="button"
+              onClick={() => goToPage('profile')}
+              title="Edit profile & safety preferences"
+              className="hidden lg:flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-xs transition cursor-pointer"
+            >
               <ShieldCheck className="h-3.5 w-3.5 text-[#0d55d4]" />
               <span className="uppercase font-semibold text-[#07327c]">{profile.diet}</span>
               <span className="text-[#b7b9bc]">·</span>
@@ -1102,8 +1162,23 @@ export default function App() {
                   <span className="text-[#5f6368]">No {profile.allergens.join(', ')}</span>
                 </>
               )}
-            </div>
+            </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setRightPanelOpen(true)}
+            className="xl:hidden relative flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-xs font-medium text-[#1f1f1f] transition cursor-pointer"
+            aria-label="Open cart and order tracker"
+          >
+            <ShoppingBag className="h-3.5 w-3.5 text-[#0d55d4]" />
+            <span className="hidden sm:inline">Cart</span>
+            {cart && !cart.empty && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#0d55d4] text-white text-[10px] font-semibold leading-none">
+                {cart.items.reduce((sum, i) => sum + i.quantity, 0)}
+              </span>
+            )}
+          </button>
 
           <button
             onClick={() => setShowApiKeysModal(true)}
@@ -1237,14 +1312,25 @@ export default function App() {
             <RestaurantsView
               token={token}
               profile={profile}
+              cart={cart}
               mode={activePage}
               onCartUpdated={(updated) => {
                 setCart(updated);
                 setPreview(null);
               }}
+              onUpdateCartQty={handleQtyChange}
               onOpenChat={(initialPrompt) => {
                 goToPage('chat');
-                if (initialPrompt) sendMessage(initialPrompt);
+                if (initialPrompt) {
+                  void sendMessage(initialPrompt, { freshChat: true });
+                } else {
+                  localStorage.removeItem('twiggy_conversation_id');
+                  localStorage.removeItem(CHAT_MESSAGES_KEY);
+                  setMessages([]);
+                  setConversationId(null);
+                  setPreview(null);
+                  setPreviewNotice(null);
+                }
               }}
             />
           )
@@ -1521,8 +1607,34 @@ export default function App() {
         </main>
         )}
 
+        {/* Mobile/Tablet overlay backdrop for collapsible right panel */}
+        {rightPanelOpen && (
+          <div
+            className="fixed inset-0 bg-[#1f1f1f]/30 z-40 xl:hidden"
+            onClick={() => setRightPanelOpen(false)}
+          />
+        )}
+
         {/* Right: Clean Minimal Utility Panel (Live Cart & Order Tracker) */}
-        <aside className="w-[360px] border-l border-[#e0e3e7] bg-[#f8fafd] flex flex-col overflow-y-auto p-4 gap-4 shrink-0">
+        <aside
+          className={`${
+            rightPanelOpen
+              ? 'fixed right-0 top-0 bottom-0 z-50 flex shadow-2xl'
+              : 'hidden xl:flex'
+          } w-[340px] sm:w-[360px] max-w-[92vw] border-l border-[#e0e3e7] bg-[#f8fafd] flex-col overflow-y-auto p-4 gap-4 shrink-0`}
+        >
+          <div className="flex xl:hidden items-center justify-between pb-1">
+            <span className="text-sm font-semibold text-[#1f1f1f]">Cart &amp; Order</span>
+            <button
+              type="button"
+              onClick={() => setRightPanelOpen(false)}
+              className="p-1.5 rounded-full hover:bg-[#f0f4f9] text-[#5f6368] cursor-pointer"
+              aria-label="Close cart panel"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
           {/* Live Cart Card */}
           <section className="rounded-3xl border border-[#e0e3e7] bg-white p-5">
             <div className="flex items-center justify-between mb-3">
@@ -1538,9 +1650,27 @@ export default function App() {
             </div>
 
             {!cart || cart.empty ? (
-              <p className="text-xs text-[#828485] py-6 text-center">
-                Your cart is empty. Ask Genie to add a dish.
-              </p>
+              <div className="py-6 text-center space-y-3">
+                <div className="mx-auto h-12 w-12 rounded-2xl bg-[#f0f4f9] border border-[#e0e3e7] flex items-center justify-center text-[#0d55d4]">
+                  <ShoppingBag className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-xs font-semibold text-[#1f1f1f]">Your cart is empty</div>
+                  <p className="text-[11px] text-[#828485] px-2">
+                    Browse restaurants or ask Genie to add a safe dish.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    goToPage('restaurants');
+                    setRightPanelOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-xs font-medium text-[#07327c] transition cursor-pointer"
+                >
+                  Explore restaurants
+                </button>
+              </div>
             ) : (
               <div className="space-y-3">
                 <div className="text-xs text-[#5f6368] border-b border-[#e0e3e7] pb-2.5">
@@ -1592,10 +1722,20 @@ export default function App() {
                     <span>₹{cart.subtotal_inr}</span>
                   </div>
                   <div className="flex justify-between text-[#5f6368]">
-                    <span>Delivery &amp; GST</span>
-                    <span>₹{cart.delivery_fee_inr + cart.tax_inr}</span>
+                    <span>Delivery fee</span>
+                    <span>
+                      {cart.delivery_fee_inr === 0 ? (
+                        <span className="text-emerald-700 font-medium">Free</span>
+                      ) : (
+                        `₹${cart.delivery_fee_inr}`
+                      )}
+                    </span>
                   </div>
-                  <div className="flex justify-between text-sm font-semibold text-[#1f1f1f] pt-1">
+                  <div className="flex justify-between text-[#5f6368]">
+                    <span>GST</span>
+                    <span>₹{cart.tax_inr}</span>
+                  </div>
+                  <div className="flex justify-between text-sm font-semibold text-[#1f1f1f] pt-1 border-t border-[#f0f4f9]">
                     <span>Total</span>
                     <span>₹{cart.total_inr}</span>
                   </div>
@@ -1681,15 +1821,33 @@ export default function App() {
             )}
           </section>
 
-          {/* Live Order Tracker */}
-          {activeOrder && (
+          {/* Live Order Tracker — ONLY shown while an order is actively in progress */}
+          {activeOrder &&
+            !['DELIVERED', 'CANCELLED'].includes(activeOrder.status) && (() => {
+            const isCancelled = false;
+            const isDelivered = false;
+            const currentIdx = ORDER_STEPS.indexOf(activeOrder.status);
+            const lastEvent =
+              activeOrder.timeline && activeOrder.timeline.length > 0
+                ? activeOrder.timeline[activeOrder.timeline.length - 1]
+                : null;
+            const lastUpdatedLabel = lastEvent?.timestamp
+              ? new Date(lastEvent.timestamp).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : null;
+            const etaMin = Math.max(10, Math.floor((activeOrder.eta_minutes - 5) / 5) * 5);
+            const etaMax = Math.ceil((activeOrder.eta_minutes + 5) / 5) * 5;
+
+            return (
             <section className="rounded-3xl border border-[#e0e3e7] bg-white p-5 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[#1f1f1f] flex items-center gap-2">
                   <Truck className="h-4 w-4 text-[#0d55d4]" />
                   Live Order
                 </h3>
-                {!['DELIVERED', 'CANCELLED'].includes(activeOrder.status) && token && (
+                {!isDelivered && !isCancelled && token && (
                   <button
                     onClick={() => api.tickSimulator(token)}
                     className="text-[11px] px-2.5 py-1 rounded-full bg-[#f0f4f9] hover:bg-[#e8eef7] border border-[#e0e3e7] text-[#07327c] font-medium cursor-pointer"
@@ -1699,29 +1857,83 @@ export default function App() {
                   </button>
                 )}
               </div>
-              <div className="text-xs text-[#5f6368]">
-                <span className="font-semibold text-[#1f1f1f]">{activeOrder.restaurant_name}</span> ·
-                ₹{activeOrder.total_inr}
+
+              <div className="flex items-start justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-semibold text-[#1f1f1f]">
+                    {activeOrder.restaurant_name}{' '}
+                    <span className="font-mono text-[10px] font-normal text-[#828485]">
+                      {shortIdLabel(activeOrder.order_id, 'ord_')}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#5f6368] mt-0.5">
+                    {isDelivered
+                      ? 'Delivered'
+                      : isCancelled
+                        ? 'Order cancelled'
+                        : `Est. ${etaMin}–${etaMax} min`}
+                    {lastUpdatedLabel && ` · Updated ${lastUpdatedLabel}`}
+                  </div>
+                </div>
+                <span className="font-semibold text-[#1f1f1f] shrink-0">
+                  ₹{activeOrder.total_inr}
+                </span>
               </div>
-              <div className="space-y-2">
+
+              <div className="pt-1">
                 {ORDER_STEPS.map((step, i) => {
-                  const currentIdx = ORDER_STEPS.indexOf(activeOrder.status);
-                  const done = activeOrder.status !== 'CANCELLED' && i <= currentIdx;
+                  const completed =
+                    !isCancelled && (isDelivered || i < currentIdx);
+                  const active = !isCancelled && !isDelivered && i === currentIdx;
+                  const isLast = i === ORDER_STEPS.length - 1;
                   return (
-                    <div key={step} className="flex items-center gap-2.5 text-xs">
-                      <span
-                        className={`h-2.5 w-2.5 rounded-full ${
-                          done ? 'bg-[#0d55d4]' : 'bg-[#e0e3e7]'
-                        }`}
-                      />
-                      <span className={done ? 'text-[#1f1f1f] font-medium' : 'text-[#828485]'}>
-                        {step.replace(/_/g, ' ')}
-                      </span>
+                    <div key={step} className="flex items-start gap-2.5 text-xs">
+                      <div className="flex flex-col items-center">
+                        {completed ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                        ) : active ? (
+                          <span className="h-4 w-4 rounded-full bg-[#0d55d4]/15 flex items-center justify-center shrink-0">
+                            <span className="h-2.5 w-2.5 rounded-full bg-[#0d55d4]" />
+                          </span>
+                        ) : (
+                          <span className="h-4 w-4 flex items-center justify-center shrink-0">
+                            <span className="h-2 w-2 rounded-full bg-[#d0d5dd]" />
+                          </span>
+                        )}
+                        {!isLast && (
+                          <span
+                            className={`w-[2px] h-4 my-0.5 rounded-full ${
+                              completed ? 'bg-emerald-500/70' : 'bg-[#e0e3e7]'
+                            }`}
+                          />
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 leading-4 pb-2">
+                        <span
+                          className={
+                            completed
+                              ? 'text-emerald-800 font-medium'
+                              : active
+                                ? 'text-[#07327c] font-semibold'
+                                : 'text-[#828485]'
+                          }
+                        >
+                          {step.replace(/_/g, ' ')}
+                        </span>
+                        {active && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#0d55d4]/10 text-[#0d55d4] text-[9px] font-semibold uppercase">
+                            Now
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
-                {activeOrder.status === 'CANCELLED' && (
-                  <div className="text-xs text-[#b3261e] font-semibold pt-1">CANCELLED</div>
+                {isCancelled && (
+                  <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-50 border border-red-200 text-xs text-[#b3261e] font-semibold">
+                    <XCircle className="h-3.5 w-3.5" />
+                    CANCELLED
+                  </div>
                 )}
               </div>
               {['PLACED', 'ACCEPTED'].includes(activeOrder.status) && token && (
@@ -1752,29 +1964,71 @@ export default function App() {
                 </button>
               )}
             </section>
-          )}
+            );
+          })()}
 
-          {/* Order History */}
-          {orders.length > 1 && (
+          {/* Recent Orders (completed/cancelled or other past orders) */}
+          {orders.length > 0 && (
             <section className="rounded-3xl border border-[#e0e3e7] bg-white p-5 space-y-2">
-              <h4 className="text-[11px] font-semibold text-[#5f6368] uppercase tracking-wider">
-                Order History
-              </h4>
-              {orders.slice(0, 4).map((o) => (
+              <div className="flex items-center justify-between">
+                <h4 className="text-[11px] font-semibold text-[#5f6368] uppercase tracking-wider">
+                  Recent Orders
+                </h4>
                 <button
-                  key={o.order_id}
-                  onClick={() => setActiveOrder(o)}
-                  className="w-full flex items-center justify-between gap-2 text-left text-xs px-3 py-2 rounded-xl hover:bg-[#f0f4f9] transition cursor-pointer"
+                  type="button"
+                  onClick={() => {
+                    goToPage('orders');
+                    setRightPanelOpen(false);
+                  }}
+                  className="text-[11px] font-medium text-[#0d55d4] hover:underline cursor-pointer"
                 >
-                  <span className="text-[#1f1f1f] truncate">
-                    {o.restaurant_name}{' '}
-                    <span className="font-mono text-[10px] text-[#828485]">
-                      {shortIdLabel(o.order_id, 'ord_')}
-                    </span>
-                  </span>
-                  <span className="text-[#5f6368] font-medium shrink-0">₹{o.total_inr}</span>
+                  View all
                 </button>
-              ))}
+              </div>
+              {orders.slice(0, 4).map((o) => {
+                const isActive = !['DELIVERED', 'CANCELLED'].includes(o.status);
+                const isSelected = isActive && activeOrder?.order_id === o.order_id;
+                return (
+                  <button
+                    key={o.order_id}
+                    type="button"
+                    onClick={() => {
+                      if (isActive) {
+                        setActiveOrder(o);
+                      } else {
+                        goToPage('orders');
+                        setRightPanelOpen(false);
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 text-left text-xs px-3 py-2 rounded-xl border transition cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#f0f4f9] border-[#74a4e4]/50'
+                        : 'border-transparent hover:bg-[#f0f4f9]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[#1f1f1f] font-medium truncate">
+                        {o.restaurant_name}{' '}
+                        <span className="font-mono text-[10px] font-normal text-[#828485]">
+                          {shortIdLabel(o.order_id, 'ord_')}
+                        </span>
+                      </div>
+                      <div
+                        className={`text-[10px] ${
+                          o.status === 'DELIVERED'
+                            ? 'text-emerald-700'
+                            : o.status === 'CANCELLED'
+                              ? 'text-[#b3261e]'
+                              : 'text-[#0d55d4]'
+                        }`}
+                      >
+                        {o.status.replace(/_/g, ' ')}
+                      </div>
+                    </div>
+                    <span className="text-[#1f1f1f] font-semibold shrink-0">₹{o.total_inr}</span>
+                  </button>
+                );
+              })}
             </section>
           )}
         </aside>
@@ -1809,8 +2063,17 @@ export default function App() {
               className="w-full py-2.5 rounded-full bg-[#0d55d4] hover:bg-[#07327c] disabled:opacity-60 text-white text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer disabled:cursor-not-allowed"
             >
               {mcpTokenLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {mcpTokenLoading ? 'Generating token…' : 'Generate 7-Day MCP Token'}
+              {mcpTokenLoading
+                ? 'Generating token…'
+                : mcpToken
+                  ? 'Regenerate 7-Day MCP Token'
+                  : 'Generate 7-Day MCP Token'}
             </button>
+            {mcpToken && mcpTokenExpiresAt && (
+              <p className="text-[11px] text-[#5f6368] text-center">
+                Expires {new Date(mcpTokenExpiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+              </p>
+            )}
             {mcpToken && (() => {
               const mcpUrl = api.getMcpEndpointUrl();
               const mcpConfigJson = JSON.stringify(
