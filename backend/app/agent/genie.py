@@ -16,7 +16,7 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -35,10 +35,29 @@ from app.services.auth import AuthenticatedUser
 MAX_TOOL_ROUNDS = 6
 
 _AFFIRMATIVE_RE = re.compile(
-    r"^\s*(yes|yeah|yep|yup|sure|ok|okay|haan|han|ha|please|pls|go ahead|proceed|preview|confirm|order\s+it|place\s+it|order\s+now|place\s+order)"
-    r"(\s+(please|pls|sure|go ahead|preview|order|it|now|kar do|kardo))?\s*[.!]?\s*$",
+    r"^\s*(i\s+)?(yes|yeah|yep|yup|sure|ok|okay|haan|han|ha|please|pls|go\s+ahead|proceed|preview|"
+    r"confirm|place|order)(\s+(please|pls|sure|go\s+ahead|preview|order|this|the|it|now|man|bro|kar\s*do|kardo))*\s*[.!]?\s*$",
     re.IGNORECASE,
 )
+
+
+def _is_pure_confirmation(user_message: str) -> bool:
+    """True when the user is replying with a pure confirmation (never requesting to add more items)."""
+    return bool(_AFFIRMATIVE_RE.match(user_message or ""))
+
+
+def _extract_latest_confirmation_id(history_rows: Sequence[ChatMessage]) -> str | None:
+    """Pull the most recent server-issued cfm_... ID from assistant tool_calls_json."""
+    for row in reversed(history_rows):
+        if row.role != "assistant" or not row.tool_calls_json:
+            continue
+        for tc in reversed(row.tool_calls_json):
+            if tc.get("name") == "preview_order" and not tc.get("guardrail_blocked"):
+                res_obj = tc.get("result") or {}
+                cid = res_obj.get("confirmation_id")
+                if isinstance(cid, str) and cid.startswith("cfm_"):
+                    return cid
+    return None
 
 _GRATITUDE_RE = re.compile(
     r"^\s*(thanks+|thank\s*you+|thx+|ty+|tysm|shukriya|dhanyavaad|bye+|goodbye|see\s*ya|"
@@ -401,10 +420,82 @@ async def stream_genie_turn(
         )
         return
 
-    # Deterministic fast-path 2: short "yes" / "yeah pls" after preview offer -> preview_order()
+    # Deterministic fast-path 2a: user confirms an ALREADY-previewed cart -> place_order() immediately
+    # (never lets the LLM accidentally re-call add_to_cart and turn 1x into 2x->3x->4x).
     last_assistant_msg = next(
         (r.content for r in reversed(history_rows) if r.role == "assistant"), ""
     )
+    last_low = (last_assistant_msg or "").lower()
+    already_previewed = any(
+        k in last_low
+        for k in ("order preview", "confirmation id:", "cfm_", "reply **yes** to confirm")
+    )
+    latest_cfm_id = _extract_latest_confirmation_id(history_rows)
+    if (
+        _is_pure_confirmation(user_message)
+        and not cart_summary.get("empty")
+        and already_previewed
+        and latest_cfm_id
+        and not cart_summary.get("requires_high_value_confirmation")
+    ):
+        tc_id = f"det_{uuid4().hex[:8]}_place_order"
+        place_args = {"confirmation_id": latest_cfm_id}
+        yield _sse("tool_start", {"id": tc_id, "name": "place_order", "arguments": place_args})
+        t0 = time.perf_counter()
+        result, is_block = await _execute_tool(session, user, "place_order", place_args)
+        dt_ms = int((time.perf_counter() - t0) * 1000)
+        trace_entry = {
+            "id": tc_id,
+            "name": "place_order",
+            "arguments": place_args,
+            "result": result,
+            "guardrail_blocked": is_block,
+            "latency_ms": dt_ms,
+        }
+        tool_trace.append(trace_entry)
+        yield _sse("tool_result", trace_entry)
+        if not is_block and result.get("order_id"):
+            short_oid = f"#{str(result['order_id']).replace('ord_', '')[:6].upper()}"
+            items_lines = "\n".join(
+                f"- **{it['quantity']}× {it['name']}** — ₹{it['line_total_inr']}"
+                for it in result.get("items", [])
+            )
+            final_text = (
+                f"Your order has been successfully placed with **{result['restaurant_name']}**!\n\n"
+                f"{items_lines}\n\n"
+                f"- **Order ID:** `{short_oid}`\n"
+                f"- **Status:** {result['status']}\n"
+                f"- **Total:** ₹{result['total_inr']}\n"
+                f"- **Estimated Arrival:** {result['eta_minutes']} mins"
+            )
+            used_provider = "deterministic/place_confirmed"
+            async for frame in _stream_text_sse(final_text):
+                yield frame
+            total_latency_ms = int((time.perf_counter() - turn_start) * 1000)
+            session.add(
+                ChatMessage(
+                    conversation_id=conv.id,
+                    role="assistant",
+                    content=final_text,
+                    tool_calls_json=tool_trace,
+                    provider=used_provider,
+                    latency_ms=total_latency_ms,
+                )
+            )
+            await session.commit()
+            yield _sse(
+                "done",
+                {
+                    "conversation_id": conv.id,
+                    "provider": used_provider,
+                    "tool_calls_count": len(tool_trace),
+                    "latency_ms": total_latency_ms,
+                    "estimated_cost_usd": 0.0,
+                },
+            )
+            return
+
+    # Deterministic fast-path 2b: short "yes" / "yeah pls" after preview offer -> preview_order()
     if _is_preview_confirmation_reply(user_message, last_assistant_msg, cart_summary):
         tc_id = f"det_{uuid4().hex[:8]}_preview_order"
         yield _sse("tool_start", {"id": tc_id, "name": "preview_order", "arguments": {}})
@@ -565,6 +656,23 @@ async def stream_genie_turn(
                         "STOP: The user did NOT ask to clear their cart. "
                         "Keep their existing cart items intact and proceed with preview_order "
                         "or ask explicitly before clearing/switching restaurants."
+                    ),
+                }
+                is_block = True
+                dt_ms = int((time.perf_counter() - t0) * 1000)
+            # Guard 0c: NEVER allow add_to_cart on a pure confirmation turn ("yes", "i confirm",
+            # "place it", "order it") when the cart is already populated — prevents 1x -> 2x -> 3x doubling!
+            elif (
+                call.name == "add_to_cart"
+                and not cart_summary.get("empty")
+                and _is_pure_confirmation(user_message)
+            ):
+                result = {
+                    "error": "CART_ALREADY_READY_DO_NOT_ADD",
+                    "message": (
+                        "STOP: The user is confirming their EXISTING cart, NOT asking to add another item. "
+                        "Do NOT call add_to_cart. Call place_order with the active confirmation_id "
+                        "(or preview_order if none exists yet)."
                     ),
                 }
                 is_block = True
