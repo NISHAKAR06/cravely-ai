@@ -1,20 +1,15 @@
----
-noteId: "a4ae31b0fed311f1a715c3d43e2daea2"
-tags: []
-
----
-
 # API_DOCUMENTATION.md — REST API Reference
 
 Base prefix: `/api/v1` (except evaluator contract `/api/eval/token` and `/health`).
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| `GET` | `/health` | Public | Health check & configured LLM providers |
+| `GET` | `/health` | Public | Minimal liveness check (`{"status": "ok", "mcp_endpoint": "/mcp"}`) |
 | `POST` | `/api/eval/token` | Public (rate-limited) | Create isolated eval user & return `{"token": "..."}` |
 | `POST` | `/api/v1/auth/signup` | Public (rate-limited) | Create account with Argon2id password |
 | `POST` | `/api/v1/auth/login` | Public (rate-limited) | Authenticate & issue bearer token |
-| `GET` / `PATCH` | `/api/v1/profile` | Bearer | Read or update city, address, diet, allergens, budget |
+| `GET` / `PATCH` | `/api/v1/profile` | Bearer | Read or update name, city, address, diet, allergens, budget |
+| `POST` | `/api/v1/profile/password` | Bearer | Change password (verifies current password with Argon2id) |
 | `POST` | `/api/v1/profile/mcp-token` | Bearer | Issue 7-day MCP client bearer token |
 | `GET` | `/api/v1/profile/preferences` | Bearer | Order-history preference summary |
 | `GET` | `/api/v1/restaurants` | Bearer | Search/filter restaurants with ETA & safety counts |
@@ -30,4 +25,5 @@ Base prefix: `/api/v1` (except evaluator contract `/api/eval/token` and `/health
 | `GET` | `/api/v1/orders/{id}/stream` | Bearer header | SSE live order status stream (`?token=` disabled in prod) |
 | `POST` | `/api/v1/simulator/tick` | Bearer OR `X-Simulator-Key` | Advance caller's active orders (or all with admin key) |
 | `POST` | `/api/v1/chat` | Bearer | Streaming Genie SSE turn (supports BYOK headers) |
-| `GET` | `/api/v1/conversations[/{id}/messages]` | Bearer | List or fetch user's chat history (`404` on cross-user) |
+| `GET` | `/api/v1/conversations` | Bearer | List user's chat history (up to 50) with `message_count` and timestamps |
+| `GET` / `DELETE` | `/api/v1/conversations/{id}` | Bearer | Fetch messages (`/messages`) or delete conversation (`404` on cross-user) |

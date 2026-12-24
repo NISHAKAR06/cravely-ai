@@ -1,9 +1,3 @@
----
-noteId: "a4623490fed311f1a715c3d43e2daea2"
-tags: []
-
----
-
 # TESTING.md — Verification & Quality Suites
 
 ## Commands
@@ -36,6 +30,7 @@ cd frontend && npm run build
 | `pytest` (guardrails, API/MCP, concurrency, unknown allergen, prod config) | **23 / 23 PASSED** |
 | `evals/test_hidden_mcp.py` (live `/mcp` 15 traps) | **15 / 15 PASSED** |
 | `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED · 0 violations · avg 2.48 tool calls · `$0.03255`** |
+| End-to-End Browser QA (8 suites on `http://localhost:5173`) | **8 / 8 PASSED** (0 JS console errors, 0 React warnings; post-signup `ApiError` race caught & fixed) |
 | `frontend npm run build` | Clean production bundle |
 
 ## Remaining Automated Coverage Opportunity

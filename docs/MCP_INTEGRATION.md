@@ -1,9 +1,3 @@
----
-noteId: "a421a920fed311f1a715c3d43e2daea2"
-tags: []
-
----
-
 # MCP_INTEGRATION.md — Connecting External MCP Clients
 
 ## Endpoint

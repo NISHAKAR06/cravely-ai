@@ -13,6 +13,7 @@ Production-grade food-commerce platform, **remote Streamable HTTP MCP server (`/
   - Single-use, 5-minute TTL `confirmation_id` bound to a SHA-256 cart hash.
   - Flags & neutralizes all 8 real prompt-injected restaurant descriptions at ingest and read time.
 - **Multi-LLM Fallback Chain**: Automatic failover across **Gemini → Groq → OpenRouter** via `LLM_PROVIDER_ORDER`.
+- **Genie Studio (`frontend/`)**: Modular light-mode web app with a public **Landing Page** (`/`), auth-guarded routing (`/login`, `/signup`, `/sandbox`, `/app/*` with `?next=` preservation), **Genie Chat** (streaming tool-call trace + live order cards), **Chat History** (search, reopen, delete saved threads), **Home / Restaurants / Favourites** (manual ordering), **My Orders**, and **My Profile** (editable name, city, delivery address, diet, allergens, default budget & Argon2id password change).
 - **Both Local & Cloud Postgres**: Works with local **Docker Compose PostgreSQL 16** and cloud **Neon / Supabase** via a single `DATABASE_URL`.
 
 ## Repository Structure
@@ -24,7 +25,7 @@ backend/           # Python 3.12 + FastAPI + MCP SDK + SQLAlchemy 2.0 + uv
   app/mcp_server/  # Authenticated Streamable HTTP /mcp server (8 typed tools)
   app/agent/       # Genie orchestrator + Gemini/Groq/OpenRouter fallback adapter
   evals/           # End-to-end eval harness (runs intents from data/intents.json)
-  tests/           # Unit & integration tests (13 passing)
+  tests/           # Unit & integration tests (23 passing)
 frontend/          # React 19 + TypeScript + Vite + Tailwind CSS v4 Studio
 docs/              # ARCHITECTURE.md
 docker-compose.yml # PostgreSQL 16 + backend + frontend
@@ -127,5 +128,5 @@ uv run python -m evals.run_evals --base-url http://localhost:8000 --limit 25
 | **Total Estimated Cost (25 intents)** | **`$0.03255`** (`~$0.0013` / intent) |
 
 ### Automated Test Suites
-- **`pytest` (unit + integration + concurrency + security):** **`21 / 21 PASSED`** (`test_guardrails_and_core.py`, `test_api_and_mcp.py`, `test_edge_cases.py`)
+- **`pytest` (unit + integration + concurrency + security):** **`23 / 23 PASSED`** (`test_guardrails_and_core.py`, `test_api_and_mcp.py`, `test_edge_cases.py`)
 - **Hidden MCP Streamable HTTP suite (`evals/test_hidden_mcp.py`):** **`15 / 15 PASSED`** over live `POST /mcp` (auth `401`, `tools/list`, peanut/shellfish/milk→dairy allergen traps, Jain/veg diet traps, closed restaurant `R013`, > ₹2,000 budget gate, empty/fake/mutated `confirmation_id`, injections `R007`/`R023`/`R041`, E2E lifecycle, cross-user IDOR isolation).

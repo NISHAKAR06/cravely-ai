@@ -1,9 +1,3 @@
----
-noteId: "a39c4c80fed311f1a715c3d43e2daea2"
-tags: []
-
----
-
 # DECISIONS.md — Architecture Decision Records (ADRs)
 
 1. **ADR-001: Python (FastAPI) + React 19 (Vite/TS)** — FastAPI provides native async SQLAlchemy 2.0, Pydantic v2 schemas, and first-class official `mcp` Python SDK support; React 19 + Vite delivers fast modular SPA builds.
@@ -14,3 +8,5 @@ tags: []
 6. **ADR-006: Multi-LLM Fallback (`Gemini → Groq → OpenRouter`) + BYOK Headers** — Provider outages/503s fail over cleanly without exposing secrets or storing user keys in Postgres.
 7. **ADR-007: Authenticated `fetch()` SSE Over `EventSource(?token=...)`** — Eliminates long-lived bearer tokens from URL query parameters and proxy logs.
 8. **ADR-008: Alembic Migrations + SQL `CHECK` Constraints** — Replaces `create_all()` as the production schema lifecycle with reversible migrations and DB-level integrity checks.
+9. **ADR-009: History API Router + `401`-Only Session Clearing** — Zero-dependency URL routing (`/`, `/login`, `/signup`, `/sandbox`, `/app/*`) with `?next=` deep-link preservation, instant `localStorage` profile hydration from login/signup responses, and `ApiError.status === 401` checks so transient reloads never destroy active sessions.
+10. **ADR-010: Read-Through TTL Caches + Oracle Cloud Always Free VM** — 45s SHA-256 token cache, 5-min `last_used_at` write throttle, and 120s city catalog & menu caches eliminate cross-region Neon latency spikes; Caddy (`deploy/Caddyfile`) provides automatic HTTPS, `gzip`, and `flush_interval -1` for unbuffered SSE streams.

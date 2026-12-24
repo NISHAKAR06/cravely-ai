@@ -1,13 +1,7 @@
----
-noteId: "a35a3a70fed311f1a715c3d43e2daea2"
-tags: []
-
----
-
 # SECURITY.md — Cravely AI Security Model
 
 ## Authentication & Authorization
-- **Passwords:** Hashed with **Argon2id** (`argon2-cffi`).
+- **Passwords:** Hashed with **Argon2id** (`argon2-cffi`). Password changes (`POST /api/v1/profile/password`) verify the current password before updating the hash, require at least 8 characters, and immediately invalidate the caller's cached token profile entry. Instant sandbox accounts (`@twiggy.internal`) do not use user-chosen passwords.
 - **Bearer Tokens:** 256-bit random tokens prefixed by type (`twg_`, `twg_mcp_`, `twg_eval_`). Only `SHA-256(token)` is persisted in `api_tokens` with expiry and revocation support.
 - **Per-User Isolation:** Every cart, confirmation, order, favourite, and conversation query filters strictly by authenticated `user_id` derived from the bearer token (zero `user_id` parameters accepted from clients or MCP tools).
 - **Simulator Protection:** `POST /api/v1/simulator/tick` rejects anonymous requests with `401`. Callers must present either `X-Simulator-Key` (global admin tick) or an authenticated bearer token (scoped strictly to their own orders).
