@@ -31,6 +31,7 @@ cd frontend && npm run build
 | `evals/test_hidden_mcp.py` (live `/mcp` 15 traps) | **15 / 15 PASSED** |
 | `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED · 0 violations · avg 2.48 tool calls · `$0.03255`** |
 | End-to-End Browser QA (8 suites on `http://localhost:5173`) | **8 / 8 PASSED** (0 JS console errors, 0 React warnings; post-signup `ApiError` race caught & fixed) |
+| Menu-to-Order Browser QA (inline `−/+`, allergens, preview, 3-state tracker, `Recent Orders`) | **PASSED** (0 console errors; caught & fixed menu header `NaN` ETA range) |
 | `frontend npm run build` | Clean production bundle |
 
 ## Remaining Automated Coverage Opportunity

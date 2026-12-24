@@ -34,21 +34,21 @@ Clean, calm light-mode food-commerce and conversational ordering studio with res
 ## Route & Page Architecture
 | Route | Surface | Key UI Elements |
 |---|---|---|
-| `/` | **Landing Page** (`LandingPage.tsx`) | Sticky light navbar (`Features`, `How it works`, `Cities & MCP`, `API Keys`, `Sign In`, `Get Started`), hero with primary CTAs, interactive sample prompt preview card, 6-card features grid, 3-step overview, 6-city banner, minimal footer |
-| `/login` · `/signup` · `/sandbox` | **Auth Screens** (`App.tsx`) | Centered `460px` card with 3-tab pill switcher (`Instant Profile`, `Sign In`, `Create Account`), clickable brand mark & `Back to Home` button, diet/allergen/budget controls for instant profiles, `API Keys` modal |
-| `/app/home` | **Home** (`RestaurantsView.tsx`) | Personalized food discovery in user's city with quick search, restaurant cards, and direct entry to Genie Chat |
+| `/` | **Landing Page** (`LandingPage.tsx`) | Sticky light navbar (`Features`, `How it works`, `Cities & MCP`, `Sign In`, `Get Started`), hero with primary CTAs, interactive sample prompt preview card, 6-card features grid, 3-step overview, 6-city banner, subtle demo-environment footer disclaimer |
+| `/login` · `/signup` · `/sandbox` | **Auth Screens** (`App.tsx`) | Centered `460px` card with 3-tab pill switcher (`Instant Profile`, `Sign In`, `Create Account`), clickable brand mark & `Back to Home` button, diet/allergen/budget controls for instant profiles |
+| `/app/home` | **Home** (`RestaurantsView.tsx`) | Personalized city header (honest budget copy matched against real dish prices), search/sort/multi-cuisine filters with active count & reset, visual restaurant cards, direct entry to Genie Chat |
 | `/app/chat` | **Genie Chat** (`App.tsx`) | Welcome hero with suggestion pills, user pill bubbles, assistant markdown prose, collapsed `Worked for Xs` tool-call trace accordions, inline vector order-status cards with 5-step progress bar, inline retry notice cards, elevated pill prompt composer |
 | `/app/history` | **Chat History** (`ChatHistoryView.tsx`) | Search bar with `Clear`, `Refresh` & `New Chat` pills, conversation cards (title, relative timestamp, message count, `Active` badge, click to reopen, per-row trash delete with spinner), empty & error/retry states |
-| `/app/restaurants` | **Restaurants** (`RestaurantsView.tsx`) | Filterable catalog (search, cuisine, rating, price, ETA), open/closed badges, favourites toggle, slide-in menu view with per-dish safety badges & allergen flags, `Show safe dishes only` filter |
+| `/app/restaurants` | **Restaurants** (`RestaurantsView.tsx`) | Filterable catalog (search, multi-select cuisines, rating, price, ETA, sort by rating/ETA/price, clear-all + count), cuisine-keyed thumbnail cards with ETA range, safe-dish badge, closed state & favourites toggle, slide-in menu view with per-dish safety badges |
 | `/app/orders` | **My Orders** (`OrdersView.tsx`) | Order cards with compact `#XXXXXX` ID badge, item summary, total, ETA, 5-step horizontal progress bar, `Step Sim` & `Cancel` actions for active orders |
 | `/app/favourites` | **Favourites** (`RestaurantsView.tsx`) | Saved restaurants for fast reordering and menu browsing |
 | `/app/profile` | **My Profile** (`ProfileView.tsx`) | Account summary header (avatar initials, full name, email, diet/city pills), **Personal Details & Preferences** form (editable full name, read-only email, city, diet, delivery address, allergen shield chips, default budget), and **Change Password** form (show/hide toggle, match/length checks, sandbox notice) |
 
 ## Shared Shell & Modals
 - **Left Navigation Sidebar (`Sidebar.tsx`):** `Cravely` brand mark, primary `New Chat` pill button, navigation links (`Home`, `Genie Chat`, `Chat History`, `Restaurants`, `My Orders`, `Favourites`, `My Profile`), responsive mobile slide-out drawer.
-- **Sticky Top Bar (`App.tsx`):** Mobile menu button, `Cravely AI · Twiggy Genie` title, diet/city/allergen safety pill, `API Keys` pill (BYOK indicator dot), `MCP Token` pill, sign-out button.
-- **Right Utility Panel (`App.tsx`):** Persistent `Live Cart` (restaurant metadata, qty steppers, GST/delivery breakdown, budget warnings, preview invalidation notice, compact `#XXXXXX` confirmation ID, > ₹2,000 checkbox) and `Live Order` tracker with `Step Sim` & `Cancel Order`.
-- **Modals:** `API Keys` (browser-only `localStorage` BYOK modal) and `MCP Token` (loading spinner, dynamic production `/mcp` URL, `Copy Token`, `Copy JSON`).
+- **Sticky Top Bar (`App.tsx`):** Mobile menu button, `Cravely AI · Twiggy Genie` title, clickable diet/city/allergen safety pill (opens `/app/profile`), responsive `Cart` drawer toggle (`< xl`) with item badge, `API Keys` pill (BYOK indicator dot), `MCP Token` pill, sign-out button.
+- **Right Utility Panel (`App.tsx`):** Collapsible slide-over drawer on mobile/tablet (`< xl`), persistent `360px` sidebar on desktop. Includes `Live Cart` (empty-state illustration + `Explore restaurants` CTA, separate Delivery fee & GST rows, budget warnings, preview invalidation notice, compact `#XXXXXX` confirmation ID, > ₹2,000 checkbox), active-only 3-state `Live Order` progress tracker (green checkmarks for completed, highlighted blue ring for current, grey dots for upcoming, ETA range & latest update time), and `Recent Orders` (completed/cancelled orders cleanly separated from active tracking).
+- **Modals:** `API Keys` (browser-only `localStorage` BYOK modal) and `MCP Token` (loading spinner, regenerate support, 7-day expiry timestamp, dynamic production `/mcp` URL, `Copy Token`, `Copy JSON`).
 
 ## Accessibility & States
 - Every page provides loading, empty, error/retry, and success states.
