@@ -1,5 +1,11 @@
 # DEPLOYMENT.md — Production Deployment Guide
 
+## Live Production Endpoints
+- **Frontend (Vercel):** `https://cravely-aifrontend.vercel.app/` (SPA rewrite verified `200 OK`)
+- **Backend Health (Render):** `https://cravely-ai-backend.onrender.com/health` (`200 OK`)
+- **MCP Endpoint (Streamable HTTP):** `https://cravely-ai-backend.onrender.com/mcp` (`15/15` hidden MCP traps passed)
+- **CORS:** Verified `Access-Control-Allow-Origin: https://cravely-aifrontend.vercel.app`
+
 ## Recommended Free Architecture (No Credit Card Required)
 - **Database:** Neon PostgreSQL (`sslmode=require` normalized automatically to `ssl=require` for `asyncpg`)
 - **Backend + `/mcp`:** Render Free Docker Web Service (`render.yaml` Blueprint)

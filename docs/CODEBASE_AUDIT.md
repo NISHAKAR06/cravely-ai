@@ -50,10 +50,14 @@
 
 ---
 
-## 4. Runtime Verification Required (External User Accounts)
+## 4. Runtime Verification Status
 
-No cloud deployment CLI (`vercel`, `render`, `railway`) is installed/authenticated in this local environment. Complete these manual dashboard steps using the committed configs:
-
-1. **Backend (Render):** Connect `https://github.com/NISHAKAR06/cravely-ai` → **Blueprint** (`render.yaml`) → enter `DATABASE_URL` (Neon), `CORS_ORIGINS` (your Vercel URL), and LLM key (`GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY`).
-2. **Frontend (Vercel):** Import same repo with Root Directory **`frontend`**, Build Command `npm run build`, Output `dist`, and set `VITE_API_BASE_URL` to your live Render backend URL (`vercel.json` already handles SPA routing & security headers).
-3. **Post-deploy live checks:** Hit `https://<render>/health`, run `uv run python -m evals.test_hidden_mcp --base-url https://<render>`, and test login, discovery, cart, Genie chat, and order tracking on `https://<vercel>`.
+1. **Backend (Render) — VERIFIED LIVE:** `https://cravely-ai-backend.onrender.com`
+   - `GET /health` → `200 OK` (`{"status":"ok","mcp_endpoint":"/mcp"}`)
+   - Official `mcp` Python SDK `streamablehttp_client` → `protocolVersion: 2025-11-25`, 10 tools discovered and invoked cleanly (after disabling loopback-only DNS-rebinding lock to fix `421 Misdirected Request`)
+   - `uv run python -m evals.test_hidden_mcp --base-url https://cravely-ai-backend.onrender.com` → **`15 / 15 PASSED`**
+2. **Frontend (Vercel) — LIVE & HTTP/CORS VERIFIED:** `https://cravely-aifrontend.vercel.app/`
+   - `GET /` → `200 OK`
+   - `GET /app/orders` → `200 OK` (SPA rewrite verified)
+   - Render CORS preflight (`OPTIONS /api/eval/token` from `https://cravely-aifrontend.vercel.app`) → `200 OK` with exact `Access-Control-Allow-Origin` header
+   - Interactive Chrome visual smoke test optional (Chrome remote debugging was not active during automated check).

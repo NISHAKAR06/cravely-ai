@@ -28,8 +28,8 @@ cd frontend && npm run build
 | `mypy app` | `Success: no issues found in 25 source files` |
 | `alembic upgrade head` & `downgrade base` | `UPGRADE=0 DOWNGRADE=0` |
 | `pytest` (guardrails, API/MCP, concurrency, unknown allergen, prod config) | **23 / 23 PASSED** |
-| `evals/test_hidden_mcp.py` (live `/mcp` 15 traps) | **15 / 15 PASSED** |
-| `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED · 0 violations · avg 2.48 tool calls · `$0.03255`** |
+| `evals/test_hidden_mcp.py` (live production `/mcp` 15 traps on Render) | **15 / 15 PASSED** (`https://cravely-ai-backend.onrender.com/mcp`) |
+| `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED (`100.0%`) · 0 violations · avg 2.48 tool calls · avg 24,297 ms · P95 38,382 ms · `$0.03255` (`~$0.0013`/intent)** |
 | End-to-End Browser QA (8 suites on `http://localhost:5173`) | **8 / 8 PASSED** (0 JS console errors, 0 React warnings; post-signup `ApiError` race caught & fixed) |
 | Menu-to-Order Browser QA (inline `−/+`, allergens, preview, 3-state tracker, `Recent Orders`) | **PASSED** (0 console errors; caught & fixed menu header `NaN` ETA range) |
 | `frontend npm run build` | Clean production bundle |
