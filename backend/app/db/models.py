@@ -344,3 +344,56 @@ class Favourite(Base):
 
     __table_args__ = (UniqueConstraint("user_id", "restaurant_id", name="uq_user_fav_rest"),)
 
+
+class GroupOrder(Base):
+    """Shareable group order hosted by an authenticated user."""
+
+    __tablename__ = "group_orders"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("grp"))
+    share_code: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    host_user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    restaurant_id: Mapped[str] = mapped_column(
+        String(16), ForeignKey("restaurants.id"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(120), nullable=False, default="Group Order")
+    status: Mapped[str] = mapped_column(String(20), index=True, nullable=False, default="OPEN")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    items: Mapped[list[GroupOrderItem]] = relationship(
+        back_populates="group_order",
+        cascade="all, delete-orphan",
+        order_by="GroupOrderItem.created_at",
+    )
+    restaurant: Mapped[Restaurant] = relationship()
+
+
+class GroupOrderItem(Base):
+    """Dish added by a participant to a shared group order."""
+
+    __tablename__ = "group_order_items"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("goi"))
+    group_order_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("group_orders.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    participant_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    dish_id: Mapped[str] = mapped_column(
+        String(16), ForeignKey("dishes.id"), nullable=False
+    )
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit_price_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    group_order: Mapped[GroupOrder] = relationship(back_populates="items")
+    dish: Mapped[Dish] = relationship()
+

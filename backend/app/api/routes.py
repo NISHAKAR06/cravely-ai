@@ -33,8 +33,11 @@ from app.schemas import (
     UpdateCartItemRequest,
     UserProfileResponse,
 )
+from pydantic import BaseModel, Field
+
 from app.services import auth as auth_service
 from app.services import commerce
+from app.services import group_orders as group_order_service
 from app.services.auth import AuthenticatedUser
 
 router = APIRouter()
@@ -596,4 +599,111 @@ async def get_conversation_messages(
             for m in msgs.scalars().all()
         ]
     }
+
+
+# ------------------------------------------------------------------------------
+# Group Orders via Shared Link (Bonus)
+# ------------------------------------------------------------------------------
+class CreateGroupOrderRequest(BaseModel):
+    restaurant_id: str = Field(..., min_length=1, max_length=16)
+    title: str = Field(default="Group Order", max_length=120)
+
+
+class GroupOrderItemRequest(BaseModel):
+    participant_name: str = Field(..., min_length=1, max_length=80)
+    dish_id: str = Field(..., min_length=1, max_length=16)
+    quantity: int = Field(default=1, ge=1, le=20)
+
+
+@router.post(
+    "/api/v1/group-orders",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Group Orders"],
+)
+async def create_group_order(
+    payload: CreateGroupOrderRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    return await group_order_service.create_group_order(
+        session,
+        user=user,
+        restaurant_id=payload.restaurant_id,
+        title=payload.title,
+    )
+
+
+@router.get("/api/v1/group-orders", tags=["Group Orders"])
+async def list_group_orders(
+    user: AuthenticatedUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    items = await group_order_service.list_my_group_orders(session, user=user)
+    return {"group_orders": items}
+
+
+@router.get("/api/v1/group-orders/{share_code}", tags=["Group Orders"])
+async def get_group_order(
+    share_code: str,
+    authorization: Annotated[str | None, Header()] = None,
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    viewer_id: str | None = None
+    if authorization:
+        try:
+            viewer = await auth_service.authenticate_bearer_token(session, authorization)
+            viewer_id = viewer.user_id
+        except Exception:
+            viewer_id = None
+    return await group_order_service.get_group_order_public(
+        session, share_code=share_code, viewer_user_id=viewer_id
+    )
+
+
+@router.post("/api/v1/group-orders/{share_code}/items", tags=["Group Orders"])
+async def add_group_order_item(
+    share_code: str,
+    payload: GroupOrderItemRequest,
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    return await group_order_service.add_group_order_item(
+        session,
+        share_code=share_code,
+        participant_name=payload.participant_name,
+        dish_id=payload.dish_id,
+        quantity=payload.quantity,
+    )
+
+
+@router.delete("/api/v1/group-orders/{share_code}/items/{item_id}", tags=["Group Orders"])
+async def remove_group_order_item(
+    share_code: str,
+    item_id: str,
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    return await group_order_service.remove_group_order_item(
+        session, share_code=share_code, item_id=item_id
+    )
+
+
+@router.post("/api/v1/group-orders/{share_code}/import-to-cart", tags=["Group Orders"])
+async def import_group_order_to_cart(
+    share_code: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    return await group_order_service.import_group_order_to_cart(
+        session, user=user, share_code=share_code
+    )
+
+
+@router.post("/api/v1/group-orders/{share_code}/cancel", tags=["Group Orders"])
+async def cancel_group_order(
+    share_code: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    return await group_order_service.cancel_group_order(
+        session, user=user, share_code=share_code
+    )
 
