@@ -19,6 +19,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.agent.llm import close_llm_client
 from app.api.routes import router
 from app.config import get_settings
 from app.core.errors import DomainError
@@ -68,6 +69,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
                 sim_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await sim_task
+            await close_llm_client()
             await dispose_engine()
 
 

@@ -7,7 +7,9 @@ unified latency + token cost telemetry.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import random
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,6 +21,45 @@ import structlog
 from app.config import Settings
 
 log = structlog.get_logger(__name__)
+
+_TRANSIENT_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+_MAX_PROVIDER_RETRIES = 2
+_BASE_RETRY_DELAY_S = 0.35
+
+# Module-level shared client keeps HTTP/2/keep-alive pools warm across tool rounds
+_shared_client: httpx.AsyncClient | None = None
+
+
+def _get_shared_client() -> httpx.AsyncClient:
+    global _shared_client
+    if _shared_client is None or _shared_client.is_closed:
+        _shared_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, connect=8.0),
+            limits=httpx.Limits(max_keepalive_connections=16, max_connections=32),
+        )
+    return _shared_client
+
+
+async def close_llm_client() -> None:
+    """Close the shared LLM HTTP client cleanly on shutdown."""
+    global _shared_client
+    if _shared_client is not None and not _shared_client.is_closed:
+        await _shared_client.aclose()
+    _shared_client = None
+
+
+class _TransientProviderError(RuntimeError):
+    """Retryable upstream error (429/5xx/timeout/network blip)."""
+
+
+def _is_retryable_exception(exc: Exception) -> bool:
+    if isinstance(exc, _TransientProviderError):
+        return True
+    if isinstance(exc, (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError)):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in _TRANSIENT_STATUS_CODES
+    return False
 
 # Approximate per-1M token USD pricing for eval cost estimation
 _PRICING_PER_1M: dict[str, tuple[float, float]] = {
@@ -152,7 +193,10 @@ async def _call_gemini(
             err_msg = resp.json().get("error", {}).get("message", f"HTTP {resp.status_code}")
         except Exception:
             err_msg = f"HTTP {resp.status_code}"
-        raise RuntimeError(f"Gemini {model} error ({resp.status_code}): {err_msg}")
+        error_text = f"Gemini {model} error ({resp.status_code}): {err_msg}"
+        if resp.status_code in _TRANSIENT_STATUS_CODES:
+            raise _TransientProviderError(error_text)
+        raise RuntimeError(error_text)
     data = resp.json()
     latency = int((time.perf_counter() - t0) * 1000)
 
@@ -306,8 +350,9 @@ async def generate_with_fallback(
         )
 
     errors: list[str] = []
-    async with httpx.AsyncClient(timeout=35.0) as client:
-        for provider in providers:
+    client = _get_shared_client()
+    for provider in providers:
+        for attempt in range(_MAX_PROVIDER_RETRIES + 1):
             try:
                 if provider == "gemini":
                     return await _call_gemini(
@@ -342,8 +387,21 @@ async def generate_with_fallback(
                     )
             except Exception as exc:
                 err_detail = str(exc).strip() or type(exc).__name__
+                can_retry = _is_retryable_exception(exc) and attempt < _MAX_PROVIDER_RETRIES
+                if can_retry:
+                    delay_s = _BASE_RETRY_DELAY_S * (2**attempt) + random.uniform(0.0, 0.15)
+                    log.warning(
+                        "llm_provider_retry",
+                        provider=provider,
+                        attempt=attempt + 1,
+                        delay_s=round(delay_s, 2),
+                        error=err_detail,
+                    )
+                    await asyncio.sleep(delay_s)
+                    continue
                 log.warning("llm_provider_failed", provider=provider, error=err_detail)
                 errors.append(f"{provider}: {err_detail}")
+                break
 
     raise RuntimeError(f"All LLM providers failed: {'; '.join(errors)}")
 

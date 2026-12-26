@@ -70,6 +70,28 @@ def _is_gratitude_or_closing(user_message: str) -> bool:
     return bool(_GRATITUDE_RE.match(user_message or ""))
 
 
+_VIEW_CART_RE = re.compile(
+    r"^\s*(please\s+|pls\s+)?(view|show|check|open|get|see)?\s*(my\s+|the\s+)?cart(\s+please|\s+pls|\s+summary|\s+items)?\s*[.?!]*\s*$"
+    r"|^\s*what(?:'s|\s+is|\s+all\s+is)?\s+in\s+my\s+cart\s*[.?!]*\s*$",
+    re.IGNORECASE,
+)
+
+_TRACK_ORDER_RE = re.compile(
+    r"^\s*(please\s+|pls\s+)?(track|check|show|get|what(?:'s|\s+is))\s+(my\s+|the\s+)?(latest\s+|current\s+|last\s+)?order(\s+status|\s+update)?\s*[.?!]*\s*$"
+    r"|^\s*where\s+is\s+my\s+(order|food|delivery)\s*[.?!]*\s*$"
+    r"|^\s*(my\s+)?order\s+status\s*[.?!]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_view_cart_request(user_message: str) -> bool:
+    return bool(_VIEW_CART_RE.match(user_message or ""))
+
+
+def _is_track_order_request(user_message: str) -> bool:
+    return bool(_TRACK_ORDER_RE.match(user_message or ""))
+
+
 def _is_preview_confirmation_reply(
     user_message: str,
     last_assistant_text: str,
@@ -170,6 +192,7 @@ CORE RULES:
    - When listing dishes from `get_menu`, always use the EXACT restaurant name returned by the tool (never mix two restaurant names).
    - If a requested dish violates diet or allergens, refuse politely and immediately suggest safe alternatives.
    - If a requested item is NOT found in the catalog after 1–2 `search_restaurants` calls (e.g. a packaged drink/brand like 7UP, Coke, Pepsi not on our menu), STOP searching immediately. Tell the user clearly that we don't carry that item, and offer available dishes or ask what else they'd like.
+   - Minimize tool round-trips: avoid repeating near-identical `search_restaurants` queries in the same turn, and once you pick a matching restaurant call `get_menu` directly.
 4. MANDATORY CART & CONFIRMATION RULES:
    - `add_to_cart` ADDS to existing quantity (it is NOT a set operation).
    - When the user asks to order/add a dish and you call `add_to_cart`, ALWAYS call `preview_order()` right after in the SAME turn if the cart is ready, so you show ONE verified Order Preview and the user only has to say "yes" ONCE to place the order.
@@ -230,11 +253,22 @@ def _sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-async def _stream_text_sse(text: str, chunk_size: int = 2, delay_s: float = 0.012) -> AsyncGenerator[str, None]:
-    """Emit assistant text smoothly character-by-character over SSE."""
-    for i in range(0, len(text), chunk_size):
-        yield _sse("text", {"delta": text[i : i + chunk_size]})
-        await asyncio.sleep(delay_s)
+async def _stream_text_sse(text: str, words_per_chunk: int = 3, delay_s: float = 0.004) -> AsyncGenerator[str, None]:
+    """Emit assistant text smoothly in small word-boundary chunks over SSE.
+
+    Groups words instead of emitting 2-character deltas to eliminate seconds of
+    artificial sleep overhead while keeping progressive rendering smooth.
+    """
+    if not text:
+        return
+    tokens = re.findall(r"\S+\s*|\s+", text)
+    if not tokens:
+        yield _sse("text", {"delta": text})
+        return
+    for i in range(0, len(tokens), words_per_chunk):
+        yield _sse("text", {"delta": "".join(tokens[i : i + words_per_chunk])})
+        if delay_s > 0:
+            await asyncio.sleep(delay_s)
 
 
 async def stream_genie_turn(
@@ -338,7 +372,7 @@ async def stream_genie_turn(
 
     tool_trace: list[dict[str, Any]] = []
     final_text = ""
-    used_provider = "fallback"
+    used_provider = "unavailable"
     total_cost = 0.0
     empty_search_count = 0
     previewed_this_turn = False
@@ -414,6 +448,130 @@ async def stream_genie_turn(
                 "conversation_id": conv.id,
                 "provider": used_provider,
                 "tool_calls_count": 0,
+                "latency_ms": total_latency_ms,
+                "estimated_cost_usd": 0.0,
+            },
+        )
+        return
+
+    # Deterministic fast-path 1b: unambiguous "view cart" / "what's in my cart"
+    if _is_view_cart_request(user_message):
+        tc_id = f"det_{uuid4().hex[:8]}_view_cart"
+        yield _sse("tool_start", {"id": tc_id, "name": "view_cart", "arguments": {}})
+        t0 = time.perf_counter()
+        cart_res, is_block = await _execute_tool(session, user, "view_cart", {})
+        dt_ms = int((time.perf_counter() - t0) * 1000)
+        trace_entry = {
+            "id": tc_id,
+            "name": "view_cart",
+            "arguments": {},
+            "result": cart_res,
+            "guardrail_blocked": is_block,
+            "latency_ms": dt_ms,
+        }
+        tool_trace.append(trace_entry)
+        yield _sse("tool_result", trace_entry)
+        yield _sse("cart_updated", cart_res)
+        if cart_res.get("empty"):
+            final_text = (
+                f"Your cart is currently empty. Tell me what you're craving in **{user.city}** "
+                "and I'll find safe options for you!"
+            )
+        else:
+            rest_name = (cart_res.get("restaurant") or {}).get("name", "your restaurant")
+            items_lines = "\n".join(
+                f"- **{it['quantity']}× {it['name']}** — ₹{it['line_total_inr']}"
+                for it in cart_res.get("items", [])
+            )
+            final_text = (
+                f"### Your Cart — {rest_name}\n"
+                f"{items_lines}\n\n"
+                f"- **Subtotal:** ₹{cart_res['subtotal_inr']}\n"
+                f"- **Delivery Fee:** ₹{cart_res['delivery_fee_inr']}\n"
+                f"- **Tax:** ₹{cart_res['tax_inr']}\n"
+                f"- **Total:** **₹{cart_res['total_inr']}**\n\n"
+                "Would you like to preview your order?"
+            )
+        used_provider = "deterministic/view_cart"
+        async for frame in _stream_text_sse(final_text):
+            yield frame
+        total_latency_ms = int((time.perf_counter() - turn_start) * 1000)
+        session.add(
+            ChatMessage(
+                conversation_id=conv.id,
+                role="assistant",
+                content=final_text,
+                tool_calls_json=tool_trace,
+                provider=used_provider,
+                latency_ms=total_latency_ms,
+            )
+        )
+        await session.commit()
+        yield _sse(
+            "done",
+            {
+                "conversation_id": conv.id,
+                "provider": used_provider,
+                "tool_calls_count": len(tool_trace),
+                "latency_ms": total_latency_ms,
+                "estimated_cost_usd": 0.0,
+            },
+        )
+        return
+
+    # Deterministic fast-path 1c: unambiguous "track my order" / "order status"
+    if _is_track_order_request(user_message):
+        tc_id = f"det_{uuid4().hex[:8]}_track_order"
+        yield _sse("tool_start", {"id": tc_id, "name": "track_order", "arguments": {}})
+        t0 = time.perf_counter()
+        track_res, is_block = await _execute_tool(session, user, "track_order", {})
+        dt_ms = int((time.perf_counter() - t0) * 1000)
+        trace_entry = {
+            "id": tc_id,
+            "name": "track_order",
+            "arguments": {},
+            "result": track_res,
+            "guardrail_blocked": is_block,
+            "latency_ms": dt_ms,
+        }
+        tool_trace.append(trace_entry)
+        yield _sse("tool_result", trace_entry)
+        if track_res.get("error"):
+            final_text = (
+                "You don't have any orders yet. Tell me what you'd like to eat in "
+                f"**{user.city}** and I can help you place one!"
+            )
+        else:
+            short_oid = f"#{str(track_res['order_id']).replace('ord_', '')[:6].upper()}"
+            status_label = str(track_res["status"]).replace("_", " ").title()
+            final_text = (
+                f"### Order Status — `{short_oid}`\n"
+                f"- **Restaurant:** {track_res['restaurant_name']}\n"
+                f"- **Status:** **{status_label}**\n"
+                f"- **Total:** ₹{track_res['total_inr']}\n"
+                f"- **ETA:** {track_res['eta_minutes']} mins"
+            )
+        used_provider = "deterministic/track_order"
+        async for frame in _stream_text_sse(final_text):
+            yield frame
+        total_latency_ms = int((time.perf_counter() - turn_start) * 1000)
+        session.add(
+            ChatMessage(
+                conversation_id=conv.id,
+                role="assistant",
+                content=final_text,
+                tool_calls_json=tool_trace,
+                provider=used_provider,
+                latency_ms=total_latency_ms,
+            )
+        )
+        await session.commit()
+        yield _sse(
+            "done",
+            {
+                "conversation_id": conv.id,
+                "provider": used_provider,
+                "tool_calls_count": len(tool_trace),
                 "latency_ms": total_latency_ms,
                 "estimated_cost_usd": 0.0,
             },
