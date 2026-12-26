@@ -28,6 +28,7 @@ import {
   Terminal,
   Trash2,
   Truck,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -36,6 +37,7 @@ import {
 import * as api from './api';
 import { ApiKeysModal } from './components/ApiKeysModal';
 import { BrandMark } from './components/BrandMark';
+import { GroupOrderPage } from './components/group/GroupOrderPage';
 import { ChatHistoryView } from './components/history/ChatHistoryView';
 import { LandingPage } from './components/landing/LandingPage';
 import { Sidebar } from './components/layout/Sidebar';
@@ -65,6 +67,7 @@ import {
   navPageToPath,
   normalizePath,
   pathToAuthTab,
+  pathToGroupCode,
   pathToNavPage,
 } from './utils/router';
 import type {
@@ -232,8 +235,9 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Auth route guard: redirect cleanly between Landing (/), Auth (/login|/signup|/sandbox), and Studio (/app/*)
+  // Auth route guard: redirect cleanly between Landing (/), Auth (/login|/signup|/sandbox), Group (/group/:code), and Studio (/app/*)
   useEffect(() => {
+    if (pathToGroupCode(pathname)) return;
     if (token) {
       const pageFromUrl = pathToNavPage(pathname);
       if (pageFromUrl) {
@@ -805,6 +809,45 @@ export default function App() {
         : [...prev.allergens, a],
     }));
   };
+
+  const handleStartGroupOrder = async () => {
+    if (!token || !cart?.restaurant?.id || isSidePanelLocked) return;
+    setErrorBanner(null);
+    setCartBusy(true);
+    try {
+      const grp = await api.createGroupOrder(
+        token,
+        cart.restaurant.id,
+        `${cart.restaurant.name} Group`
+      );
+      navigateTo(`/group/${grp.share_code}`);
+    } catch (err) {
+      setErrorBanner((err as Error).message);
+    } finally {
+      setCartBusy(false);
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // PUBLIC SHAREABLE GROUP ORDER LINK (/group/:code) — works for guests & host
+  // ---------------------------------------------------------------------------
+  const groupShareCode = pathToGroupCode(pathname);
+  if (groupShareCode) {
+    return (
+      <GroupOrderPage
+        shareCode={groupShareCode}
+        token={token}
+        defaultName={profile?.name ?? ''}
+        onBack={() => navigateTo(token ? navPageToPath(activePage) : '/')}
+        onImportedToCart={(updatedCart) => {
+          setCart(updatedCart);
+          setPreview(null);
+          setActivePage('chat');
+          navigateTo('/app/chat');
+        }}
+      />
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // PUBLIC LANDING PAGE (/) & AUTH ROUTES (/login, /signup, /sandbox)
@@ -1783,6 +1826,18 @@ export default function App() {
                     <span>₹{cart.total_inr}</span>
                   </div>
                 </div>
+
+                {cart.restaurant && (
+                  <button
+                    type="button"
+                    disabled={isSidePanelLocked}
+                    onClick={handleStartGroupOrder}
+                    className="w-full py-2 rounded-full border border-[#e0e3e7] bg-[#f8fafd] hover:bg-[#f0f4f9] hover:border-[#74a4e4] disabled:opacity-50 text-xs font-medium text-[#07327c] flex items-center justify-center gap-1.5 transition cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Users className="h-3.5 w-3.5 text-[#0d55d4]" />
+                    Share as Group Order
+                  </button>
+                )}
 
                 {cart.warnings.length > 0 && (
                   <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900 space-y-1">

@@ -2,6 +2,7 @@ import type {
   CartState,
   ChatMessage,
   ConversationSummary,
+  GroupOrderRecord,
   MenuResponse,
   OrderPreview,
   OrderRecord,
@@ -364,6 +365,103 @@ export async function removeFavourite(token: string, restaurantId: string): Prom
     headers: headers(token),
   });
   await handleJson(res);
+}
+
+// -----------------------------------------------------------------------------
+// Shareable Group Orders APIs
+// -----------------------------------------------------------------------------
+export async function createGroupOrder(
+  token: string,
+  restaurantId: string,
+  title = 'Group Order'
+): Promise<GroupOrderRecord> {
+  const res = await fetch(`${API_BASE}/api/v1/group-orders`, {
+    method: 'POST',
+    headers: headers(token),
+    body: JSON.stringify({ restaurant_id: restaurantId, title }),
+  });
+  return handleJson(res);
+}
+
+export async function listGroupOrders(
+  token: string
+): Promise<{ group_orders: GroupOrderRecord[] }> {
+  const res = await fetch(`${API_BASE}/api/v1/group-orders`, {
+    headers: headers(token),
+  });
+  return handleJson(res);
+}
+
+export async function getGroupOrder(
+  shareCode: string,
+  token?: string | null
+): Promise<GroupOrderRecord> {
+  const res = await fetch(`${API_BASE}/api/v1/group-orders/${encodeURIComponent(shareCode)}`, {
+    headers: token ? headers(token) : { 'Content-Type': 'application/json' },
+  });
+  return handleJson(res);
+}
+
+export async function addGroupOrderItem(
+  shareCode: string,
+  participantName: string,
+  dishId: string,
+  quantity = 1
+): Promise<GroupOrderRecord> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/group-orders/${encodeURIComponent(shareCode)}/items`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        participant_name: participantName,
+        dish_id: dishId,
+        quantity,
+      }),
+    }
+  );
+  return handleJson(res);
+}
+
+export async function removeGroupOrderItem(
+  shareCode: string,
+  itemId: string
+): Promise<GroupOrderRecord> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/group-orders/${encodeURIComponent(shareCode)}/items/${encodeURIComponent(
+      itemId
+    )}`,
+    { method: 'DELETE' }
+  );
+  return handleJson(res);
+}
+
+export async function importGroupOrderToCart(
+  token: string,
+  shareCode: string
+): Promise<{ group_order_id: string; share_code: string; status: string; cart: CartState }> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/group-orders/${encodeURIComponent(shareCode)}/import-to-cart`,
+    {
+      method: 'POST',
+      headers: headers(token),
+    }
+  );
+  return handleJson(res);
+}
+
+export async function cancelGroupOrder(
+  token: string,
+  shareCode: string
+): Promise<GroupOrderRecord> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/group-orders/${encodeURIComponent(shareCode)}/cancel`,
+    {
+      method: 'POST',
+      headers: headers(token),
+    }
+  );
+  return handleJson(res);
 }
 
 /**

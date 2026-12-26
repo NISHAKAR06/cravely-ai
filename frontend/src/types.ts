@@ -196,3 +196,56 @@ export interface OrderRecord {
   }>;
 }
 
+export interface GroupOrderItem {
+  id: string;
+  participant_name: string;
+  dish_id: string;
+  dish_name: string;
+  veg_type: string;
+  jain_friendly: boolean;
+  allergens: string[];
+  quantity: number;
+  unit_price_inr: number;
+  line_total_inr: number;
+}
+
+export interface GroupOrderMenuDish {
+  id: string;
+  name: string;
+  veg_type: string;
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  price: number;
+  rating: number;
+  is_available: boolean;
+}
+
+export interface GroupOrderRecord {
+  id: string;
+  share_code: string;
+  share_path: string;
+  title: string;
+  status: 'OPEN' | 'LOCKED' | 'CANCELLED' | 'EXPIRED';
+  is_host: boolean;
+  expires_at: string;
+  created_at: string;
+  restaurant: {
+    id: string;
+    name: string;
+    city: string;
+    cuisine: string;
+    rating: number;
+    is_open: boolean;
+    open_hours: string;
+  };
+  items: GroupOrderItem[];
+  participants: Array<{ name: string; subtotal_inr: number }>;
+  item_count: number;
+  subtotal_inr: number;
+  delivery_fee_inr: number;
+  tax_inr: number;
+  total_inr: number;
+  menu?: GroupOrderMenuDish[];
+}
+

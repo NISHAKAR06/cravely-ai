@@ -51,6 +51,11 @@ export function authTabToPath(tab: AuthTab): PublicRoute {
   return '/sandbox';
 }
 
+export function pathToGroupCode(pathname: string): string | null {
+  const match = normalizePath(pathname).match(/^\/group\/([a-zA-Z0-9_-]{4,32})$/);
+  return match ? match[1] : null;
+}
+
 export function isAppPath(pathname: string): boolean {
   const p = normalizePath(pathname);
   return p === '/app' || p.startsWith('/app/');
