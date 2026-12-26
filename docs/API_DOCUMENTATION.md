@@ -24,6 +24,8 @@ Base prefix: `/api/v1` (except evaluator contract `/api/eval/token` and `/health
 | `POST` | `/api/v1/orders/{id}/cancel` | Bearer | Atomic cancel (`PLACED`/`ACCEPTED` only) |
 | `GET` | `/api/v1/orders/{id}/stream` | Bearer header | SSE live order status stream (`?token=` disabled in prod) |
 | `POST` | `/api/v1/simulator/tick` | Bearer OR `X-Simulator-Key` | Advance caller's active orders (or all with admin key) |
-| `POST` | `/api/v1/chat` | Bearer | Streaming Genie SSE turn (supports BYOK headers) |
+| `POST` | `/api/v1/chat` | Bearer | Streaming Genie SSE turn (supports BYOK headers, word-boundary chunking, deterministic `view_cart`/`track_order` fast-paths with real tool traces) |
 | `GET` | `/api/v1/conversations` | Bearer | List user's chat history (up to 50) with `message_count` and timestamps |
 | `GET` / `DELETE` | `/api/v1/conversations/{id}` | Bearer | Fetch messages (`/messages`) or delete conversation (`404` on cross-user) |
+
+> **Client-side integrations (no backend endpoint):** Voice ordering uses the browser Web Speech API (`SpeechRecognition` / `speechSynthesis`), and optional weather suggestions query `https://api.open-meteo.com/v1/forecast` directly from the browser using `profile.lat` / `profile.lng`.

@@ -15,6 +15,7 @@
 - **Confirmation binding:** `preview_order` issues a single-use, 5-minute TTL `confirmation_id` bound to `SHA-256(restaurant_id, delivery_address, sorted_items_and_prices)`. Atomic compare-and-swap prevents replay and double-orders.
 - **Prompt injection defense:** All 8 real dataset injections (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`) are stripped at ingest (`injection_detected=true`) and wrapped in `<untrusted_catalog_data>` XML fences at runtime.
 - **BYOK API Keys:** Browser-only `localStorage`; sent per-request via HTTPS headers (`X-Gemini-Api-Key`, `X-Groq-Api-Key`, `X-OpenRouter-Api-Key`); never persisted to DB or logged. Gemini keys travel via `x-goog-api-key` header (never URL query params).
+- **Optional Client-Side Enhancements:** Voice ordering uses the browser's built-in Web Speech API locally (no third-party audio API keys stored). Weather suggestions call the public no-key Open-Meteo API with only the user's profile `lat`/`lng` coordinates — never bearer tokens, emails, or order data — and fail silently if blocked.
 
 ## Production Startup Validation
 In `ENVIRONMENT=production`, `Settings.validate_production_config()` fails fast if:

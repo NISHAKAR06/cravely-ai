@@ -68,7 +68,7 @@ Detailed diagrams (system, confirmation sequence, and database ER) live in [`doc
   - Neutralizes all 8 prompt-injected restaurant descriptions at ingest and wraps catalog descriptions in `<untrusted_catalog_data>` fences at read time.
 - **Genie Studio (`frontend/`)**:
   - Public **Landing Page** (`/`) and auth-guarded routes (`/login`, `/signup`, `/sandbox`, `/app/*` with `?next=` preservation).
-  - **Genie Chat** (streaming tool-call trace, single in-place live order card, Hinglish support, time-of-day hints, preference memory, confirmation guards).
+  - **Genie Chat** (streaming tool-call trace, single in-place live order card, Hinglish support, **browser Web Speech voice ordering** — mic input & auto-speak/per-message TTS replies, optional **Open-Meteo weather-based suggestions** using user city coordinates, time-of-day hints, preference memory, confirmation guards).
   - **Chat History** (search, reopen, delete saved threads).
   - **Home / Restaurants / Favourites** (multi-cuisine & dietary filters, sorting, distinct allergen chips, inline `− / qty / +` cart steppers).
   - **My Orders** & **Live Cart** (active-only 3-state `LiveOrderCard`, `Recent Orders`, no customer-facing simulator controls, collapsible mobile drawer).
@@ -90,7 +90,7 @@ backend/           # Python 3.12 + FastAPI + MCP SDK + SQLAlchemy 2.0 + Alembic 
   tests/           # Unit, integration, security & concurrency tests
 frontend/          # React 19 + TypeScript + Vite + Tailwind CSS v4 Studio
   e2e/             # Playwright end-to-end smoke specs (`npm run test:e2e`)
-  src/hooks/       # Custom hooks: useAuth, useCart, useOrders, useChat
+  src/hooks/       # Custom hooks: useAuth, useCart, useOrders, useChat, useVoice, useWeather
 deploy/            # Optional Caddyfile for self-hosted VM deployment
 docs/              # ARCHITECTURE.md, DATABASE_SCHEMA.md, API_DOCUMENTATION.md, SECURITY.md, MCP_INTEGRATION.md, DESIGN.md, TESTING.md, DEPLOYMENT.md, DECISIONS.md, CODEBASE_AUDIT.md
 ```
@@ -262,14 +262,14 @@ cd frontend && npm run test:e2e
 |---|---|
 | `uv run mypy app` | `Success: no issues found in 25 source files` |
 | `alembic upgrade head` & `downgrade base` | `UPGRADE=0 DOWNGRADE=0` |
-| `uv run pytest -q` (guardrails, API/MCP, concurrency, isolation, expired auth, confirmation replay/expiry, simulator CAS) | **26 / 26 PASSED (`20.99s`)** |
+| `uv run pytest -v` (guardrails, API/MCP, concurrency, isolation, expired auth, confirmation replay/expiry, simulator CAS, agent streaming/retry/fast-paths) | **31 / 31 PASSED (`23.73s`)** |
 | `evals/test_hidden_mcp.py` (live Render `/mcp` 15 traps) | **15 / 15 PASSED** (`protocolVersion: 2025-11-25`) |
 | `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED (`100.0%`) · 0 violations · avg 2.48 tool calls · avg 24,297 ms · P95 38,382 ms · `$0.03255` (`~$0.0013`/intent)** |
 | End-to-End Browser QA (8 suites on `http://localhost:5173`) | **8 / 8 PASSED** (0 console errors, 0 React warnings) |
 | Menu-to-Order Browser QA | **PASSED** (0 console errors) |
 | Production HTTP / SPA Rewrite / CORS Check | **200 OK** (Vercel `/` & `/app/orders`, Render `/health`, exact `Access-Control-Allow-Origin`) |
 | Playwright E2E suite (`npm run test:e2e`, Chromium) | **7 / 7 PASSED (`7.2s`)** |
-| `frontend npm run build` | Clean production bundle (`1,608` modules, `built in 2.82s`) |
+| `frontend npm run build` | Clean production bundle (`1,610` modules, `380.44 kB` JS / `106.70 kB` gzip, `built in 16.04s`) |
 
 Full verification notes live in [`docs/TESTING.md`](docs/TESTING.md).
 
@@ -285,12 +285,6 @@ Primary production stack (no credit card required):
 4. *(Optional self-hosted VM)* Use `docker-compose.prod.yml` and `deploy/Caddyfile` for Docker + automatic Let's Encrypt HTTPS with unbuffered SSE (`flush_interval -1`).
 
 See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the complete guide.
-
----
-
-## AI Tools Usage Disclosure
-
-This project was designed, architected, and owned by the developer. Lightweight AI coding assistance was used selectively for boilerplate scaffolding, refactoring suggestions, and test review; all architecture decisions, security guardrails, debugging verification, and deployment configuration were reviewed and approved by the developer.
 
 ---
 

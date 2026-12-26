@@ -1,6 +1,6 @@
 # CODEBASE_AUDIT.md — Cravely AI Production Hardening Status
 
-> **Updated:** 2026-12-24 · **Branch:** `main` · **Stack:** FastAPI + PostgreSQL (Neon) + SQLAlchemy 2.0 + Alembic + Official `mcp` SDK + React 19 + TypeScript + Vite
+> **Updated:** 2026-12-26 · **Branch:** `main` · **Stack:** FastAPI + PostgreSQL (Neon) + SQLAlchemy 2.0 + Alembic + Official `mcp` SDK + React 19 + TypeScript + Vite
 
 ---
 
@@ -28,7 +28,9 @@
 | Manual food ordering, chat history & profile management | Extracted `BrandMark`, `LandingPage` (`/`), `utils/router.ts` (auth-guarded History API routes: `/`, `/login`, `/signup`, `/sandbox`, `/app/*`), `Sidebar`, `ChatHistoryView` (search/open/delete), `RestaurantsView` (`Home`, `Restaurants`, `Favourites`), `OrdersView`, `LiveOrderCard`, `McpTokenModal`, `ProfileView` (editable name, preferences & Argon2id password change) |
 | Customer-facing `Step Sim` controls removed | Removed from `LiveOrderCard.tsx` and `OrdersView.tsx`; orders advance automatically via the backend simulator (`POST /api/v1/simulator/tick` stays available strictly for authorized testing/admin) |
 | Deployment configuration blueprints | Added `docker-compose.prod.yml` + `deploy/Caddyfile` (Oracle Cloud Always Free VM), `render.yaml` (backend Docker Blueprint), and `frontend/vercel.json` (SPA rewrites + security headers) |
-| Documentation consolidation | All 10 docs organized neatly under `docs/`; `README.md` at repo root |
+| Agent quality: streaming latency, transient retry & fast-paths | Word-boundary SSE chunking in `_stream_text_sse()`, shared pooled `httpx.AsyncClient` + exponential-backoff retries on `429`/`5xx`/timeouts in `llm.py`, deterministic `view_cart`/`track_order` fast-paths with real tool traces, `"unavailable"` provider telemetry fallback, and tighter prompt chaining (`test_agent_quality.py`, `31/31` pytest passing) |
+| Voice ordering & weather suggestions | Added `useVoice.ts` (Web Speech API mic input & TTS playback) and `useWeather.ts` (no-key Open-Meteo city weather chips) in `frontend/src/hooks/` — zero new API keys, zero backend changes, graceful fallback when unsupported/offline (`npm run build` passed, `1,610` modules) |
+| Documentation consolidation | All 11 docs organized neatly under `docs/`; `README.md` at repo root |
 
 ---
 
@@ -36,10 +38,10 @@
 
 | Item | Status & Notes |
 |---|---|
-| `frontend/src/App.tsx` modularization | Extracted `Sidebar`, `LandingPage`, `ChatHistoryView`, `RestaurantsView`, `OrdersView`, `LiveOrderCard`, `McpTokenModal`, `ProfileView`, `ApiKeysModal`, `SimpleMarkdown`, `BrandMark`, and custom hooks `useAuth`, `useCart`, `useOrders`, `useChat` (`frontend/src/hooks/`). |
+| `frontend/src/App.tsx` modularization | Extracted `Sidebar`, `LandingPage`, `ChatHistoryView`, `RestaurantsView`, `OrdersView`, `LiveOrderCard`, `McpTokenModal`, `ProfileView`, `ApiKeysModal`, `SimpleMarkdown`, `BrandMark`, and custom hooks `useAuth`, `useCart`, `useOrders`, `useChat`, `useVoice`, `useWeather` (`frontend/src/hooks/`). |
 | **Playwright** E2E suite in CI | `@playwright/test` installed in `frontend/package.json` (`npm run test:e2e`), specs at `frontend/e2e/app.spec.ts`, and `e2e` job configured in `.github/workflows/ci.yml`. |
 | `ruff` formatting & `B008` warnings | Functional issues cleared and `mypy` is `0` errors; cosmetic `E501` line-length & FastAPI `Depends()` `B008` remain non-blocking. |
-| Eval telemetry `provider: "unknown"` on intent #1 | Occurred when `MAX_TOOL_ROUNDS` fallback emitted text before updating `used_provider`; deterministic fast-paths now explicitly label `provider`. |
+| Eval telemetry `provider: "unknown"` on intent #1 | Fallback default changed to `"unavailable"` (instead of `"fallback"`), and deterministic fast-paths explicitly label `provider` (`deterministic/view_cart`, `deterministic/track_order`, etc.). |
 
 ---
 
@@ -47,8 +49,8 @@
 
 | Item | Reason |
 |---|---|
-| **Playwright** E2E suite added (`frontend/playwright.config.ts`, `frontend/e2e/app.spec.ts`) | Specs authored covering landing, auth guards, sandbox->menu->cart->preview, no `Step Sim`, and MCP token modal; requires installing `@playwright/test` + Chromium browser to run in CI. |
 | Structured Pydantic `outputSchema` on FastMCP tool decorators | Tools return validated JSON payloads; adding strict MCP `outputSchema` annotations is optional for v2. |
+| Live re-benchmark after agent latency optimizations | `evals/run_evals.py --limit 25` has not yet been re-run after word-boundary SSE chunking, pooled HTTP client, and transient retry changes (`31/31` unit/integration tests pass). |
 
 ---
 

@@ -1,9 +1,3 @@
----
-noteId: "eb8eea10ff7e11f1a9537342ce23e4ee"
-tags: []
-
----
-
 # Database Schema — Cravely AI · Twiggy Genie
 
 PostgreSQL schema reference for the production **Neon PostgreSQL** database.

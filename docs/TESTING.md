@@ -35,10 +35,10 @@ cd frontend && npm run test:e2e
 |---|---|
 | `uv run mypy app` | `Success: no issues found in 25 source files` |
 | `alembic upgrade head` & `downgrade base` | `UPGRADE=0 DOWNGRADE=0` (`ck_dish_spice` `0..5` verified with full 3,000-dish seed) |
-| `uv run pytest -q` (guardrails, API/MCP, concurrency, isolation, expired auth, confirmation replay/expiry, simulator CAS) | **26 / 26 PASSED (`20.99s`)** |
+| `uv run pytest -v` (guardrails, API/MCP, concurrency, isolation, expired auth, confirmation replay/expiry, simulator CAS, agent streaming/retry/fast-paths) | **31 / 31 PASSED (`23.73s`)** |
 | `evals/test_hidden_mcp.py` (live production `/mcp` 15 traps on Render) | **15 / 15 PASSED** (`https://cravely-ai-backend.onrender.com/mcp`, `protocolVersion: 2025-11-25`) |
 | `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED (`100.0%`) · 0 violations · avg 2.48 tool calls · avg 24,297 ms · P95 38,382 ms · `$0.03255` (`~$0.0013`/intent)** |
 | Playwright E2E suite (`npm run test:e2e`, real Chromium + temp SQLite backend) | **7 / 7 PASSED (`7.2s`)** (landing, auth guard, sandbox → menu → cart → preview → no `Step Sim`, cancelled order refresh persistence, 2-user cache isolation, expired token redirect, MCP token modal) |
 | Final Local Browser QA (9 checks on `http://localhost:5173`) | **9 / 9 verified** (0 console errors, 0 React warnings, 145/145 network OK; caught & fixed simulator `CANCELLED` overwrite race via atomic CAS) |
 | Production HTTP / SPA Rewrite / CORS Check | **200 OK** (Vercel `/` & `/app/orders`, Render `/health`, exact `Access-Control-Allow-Origin`) |
-| `frontend npm run build` | Clean production bundle (`1,608` modules, `built in 2.82s`) |
+| `frontend npm run build` | Clean production bundle (`1,610` modules, `380.44 kB` JS / `106.70 kB` gzip, `built in 16.04s`) |

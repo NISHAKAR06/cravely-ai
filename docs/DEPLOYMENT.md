@@ -36,6 +36,7 @@
 - Required environment variable:
   - `VITE_API_BASE_URL=https://<your-render-app>.onrender.com` (no trailing slash)
 - `getMcpEndpointUrl()` derives `https://<your-render-app>.onrender.com/mcp` dynamically — zero hardcoded `localhost` references.
+- **No extra env vars needed** for Voice Ordering (browser Web Speech API) or Weather-Based Suggestions (no-key Open-Meteo API).
 - `frontend/vercel.json` rewrites all routes (`/`, `/login`, `/signup`, `/sandbox`, `/app/*`) to `/index.html` and sets security headers.
 
 ## 3. Alternative — Self-Hosted VM (`docker-compose.prod.yml`)

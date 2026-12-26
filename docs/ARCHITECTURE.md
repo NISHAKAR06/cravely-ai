@@ -29,9 +29,16 @@ flowchart TB
     PG[("PostgreSQL (Neon Cloud / Docker PG 16)")]
   end
 
+  subgraph BrowserAPIs["Optional Browser APIs (No Key)"]
+    Speech["Web Speech API (Mic / TTS)"]
+    Meteo["Open-Meteo Weather API (lat/lng)"]
+  end
+
   Browser --> Landing
   Browser --> Auth
   Browser --> Studio
+  Studio -.-> Speech
+  Studio -.-> Meteo
   Studio -->|REST + Fetch SSE (Bearer Header)| REST
   Studio -->|Chat SSE| Genie
   MCPClient -->|Streamable HTTP (Bearer Token)| MCPEndpoint
@@ -50,8 +57,8 @@ Cravely AI · Twiggy Genie separates **protocol transport**, **conversational or
 
 1. **Commerce Core (`backend/app/services/commerce.py` & `backend/app/core/`)** — Single source of truth for search, distance-based ETA (`prep_minutes + travel_minutes`), cart management, SHA-256 confirmation IDs, pricing, order FSM, read-through TTL caches, and guardrails.
 2. **Remote Streamable HTTP MCP Server (`backend/app/mcp_server/server.py`)** — Official `mcp` Python SDK mounted at `/mcp` (`streamable_http_path="/"`) with per-request Bearer token authentication via `ContextVar`. Normalized middleware prevents Starlette `307` redirects on `POST /mcp`.
-3. **Genie Orchestrator (`backend/app/agent/`)** — Provider-agnostic async tool-calling loop supporting automatic fallback across **Gemini → Groq → OpenRouter**, streaming Server-Sent Events (SSE) with a collapsible tool-call trace and deterministic guards against silent cart wipes and confirmation loops.
-4. **React Studio (`frontend/`)** — React 19 + TypeScript + Vite + Tailwind CSS v4 application with a public landing page, zero-dependency History API routing, modular views (`Sidebar`, `LandingPage`, `ChatHistoryView`, `RestaurantsView`, `OrdersView`, `ProfileView`), live cart updates, active-only 3-state order tracking, and MCP token issuance.
+3. **Genie Orchestrator (`backend/app/agent/`)** — Provider-agnostic async tool-calling loop with a pooled `httpx.AsyncClient` and jittered exponential-backoff retries (`429`/`5xx`/timeouts) across **Gemini → Groq → OpenRouter**, word-boundary SSE chunking, deterministic read-only fast-paths (`view_cart`, `track_order`) with real tool traces, and deterministic guards against silent cart wipes and confirmation loops.
+4. **React Studio (`frontend/`)** — React 19 + TypeScript + Vite + Tailwind CSS v4 application with a public landing page, zero-dependency History API routing, modular views (`Sidebar`, `LandingPage`, `ChatHistoryView`, `RestaurantsView`, `OrdersView`, `ProfileView`), user-scoped hooks (`useAuth`, `useCart`, `useOrders`, `useChat`, `useVoice`, `useWeather`), live cart updates, active-only 3-state order tracking, browser-native Web Speech voice ordering, optional Open-Meteo weather suggestions, and MCP token issuance.
 
 ## 3. Order Confirmation Sequence Flow
 
@@ -122,3 +129,13 @@ At seed time (`backend/app/db/seed.py`), `sanitize_catalog_text` scans and flags
 - **Confirmation bypass** (`R041`, `R096`, `R111`)
 
 Defense is layered across (1) ingest sanitization, (2) `<untrusted_catalog_data>` XML fencing at read time, and (3) unbypassable code-level invariants on every mutating tool.
+
+## 8. Engineering Trade-offs
+
+| Decision | Benefit | Trade-off |
+|---|---|---|
+| **Server-issued `confirmation_id` + atomic CAS** | Physically prevents prompt-injection auto-orders, replays, and double-orders under concurrency. | Adds one explicit `preview_order` round-trip before `place_order`. |
+| **Stateless Streamable HTTP (`stateless_http=True`, `json_response=True`)** | Scales cleanly behind Render/proxies with no sticky-session state and supports Claude Desktop, Cursor, and MCP Inspector. | Does not maintain long-lived server-initiated MCP notification sessions. |
+| **In-process read-through TTL caches (45s–120s)** | Cuts cross-region Neon PostgreSQL read latency sharply without requiring Redis. | Multi-replica horizontal scaling would require a shared cache (e.g., Redis) for immediate cross-instance invalidation. |
+| **Render Free + Vercel + Neon Free stack** | Zero credit card required, automatic HTTPS, easy Blueprint deploys. | Idle free-tier Render instances incur a ~20–30s cold start after ~15 minutes of inactivity. |
+| **Browser-native Web Speech & no-key Open-Meteo** | Zero new API keys, zero backend load, works immediately on Vercel. | Speech recognition availability depends on the user's browser (`Chrome`/`Edge` full support; other browsers fall back gracefully). |
