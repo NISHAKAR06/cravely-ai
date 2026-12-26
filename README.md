@@ -74,6 +74,7 @@ Detailed diagrams (system, confirmation sequence, and database ER) live in [`doc
   - **My Orders** & **Live Cart** (active-only 3-state `LiveOrderCard`, `Recent Orders`, no customer-facing simulator controls, collapsible mobile drawer).
   - **My Profile** (editable name, city, address, diet, allergens, budget, Argon2id password change).
 - **Security & Performance**: Argon2id password hashing, SHA-256 hashed revocable tokens, atomic CAS preventing duplicate orders/cancels, Alembic migrations with SQL `CHECK` constraints, per-IP rate limiting, read-through TTL caches, BYOK API key headers (browser-only `localStorage`), and authenticated `fetch()` SSE (no bearer tokens in URLs).
+- **Bonus & Good-to-Have**: Voice ordering (Web Speech mic & TTS), Hinglish support, **group orders via shared link** (`/group/:code`), time-of-day hints, optional Open-Meteo weather suggestions, preference memory, streaming tool-call traces, and live SSE order tracking — see [`docs/BONUS_FEATURES.md`](docs/BONUS_FEATURES.md).
 
 ---
 
@@ -260,16 +261,16 @@ cd frontend && npm run test:e2e
 
 | Suite | Result |
 |---|---|
-| `uv run mypy app` | `Success: no issues found in 25 source files` |
-| `alembic upgrade head` & `downgrade base` | `UPGRADE=0 DOWNGRADE=0` |
-| `uv run pytest -v` (guardrails, API/MCP, concurrency, isolation, expired auth, confirmation replay/expiry, simulator CAS, agent streaming/retry/fast-paths) | **31 / 31 PASSED (`23.73s`)** |
+| `uv run mypy app` | `Success: no issues found in 26 source files` |
+| `alembic upgrade head` & `downgrade base` | `UPGRADE=0 DOWNGRADE=0` (`0001_initial_schema` → `0002_group_orders`) |
+| `uv run pytest -q` (guardrails, API/MCP, concurrency, isolation, expired auth, confirmation replay/expiry, simulator CAS, agent streaming/retry/fast-paths, group orders) | **34 / 34 PASSED (`54.98s`)** |
 | `evals/test_hidden_mcp.py` (live Render `/mcp` 15 traps) | **15 / 15 PASSED** (`protocolVersion: 2025-11-25`) |
 | `evals/run_evals.py` (25 live intents on `gemini-3.5-flash-lite`) | **25 / 25 PASSED (`100.0%`) · 0 violations · avg 2.48 tool calls · avg 24,297 ms · P95 38,382 ms · `$0.03255` (`~$0.0013`/intent)** |
 | End-to-End Browser QA (8 suites on `http://localhost:5173`) | **8 / 8 PASSED** (0 console errors, 0 React warnings) |
 | Menu-to-Order Browser QA | **PASSED** (0 console errors) |
 | Production HTTP / SPA Rewrite / CORS Check | **200 OK** (Vercel `/` & `/app/orders`, Render `/health`, exact `Access-Control-Allow-Origin`) |
 | Playwright E2E suite (`npm run test:e2e`, Chromium) | **7 / 7 PASSED (`7.2s`)** |
-| `frontend npm run build` | Clean production bundle (`1,610` modules, `380.44 kB` JS / `106.70 kB` gzip, `built in 16.04s`) |
+| `frontend npm run build` | Clean production bundle (`1,611` modules, `393.46 kB` JS / `109.22 kB` gzip, `built in 2.81s`) |
 
 Full verification notes live in [`docs/TESTING.md`](docs/TESTING.md).
 

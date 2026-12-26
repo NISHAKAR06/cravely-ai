@@ -2,12 +2,12 @@
 
 PostgreSQL schema reference for the production **Neon PostgreSQL** database.
 
-- **`public` schema (16 tables):** Application schema managed via **Alembic** (`0001_initial_schema`).
+- **`public` schema (18 tables):** Application schema managed via **Alembic** (`0001_initial_schema` → `0002_group_orders`, adding `group_orders` and `group_order_items`).
 - **`neon_auth` schema (9 tables):** Default Neon-managed Auth tables. Cravely AI's FastAPI backend authenticates exclusively against `public.users` (Argon2id) and `public.api_tokens` (SHA-256 hashed revocable bearer tokens).
 
 ## ER Diagrams
 
-### Application Schema (`public` — 16 tables)
+### Application Schema (`public` — initial `0001` snapshot; `0002` adds `group_orders` & `group_order_items`)
 
 ![Cravely AI Public Schema ER Diagram](assets/schema-public.jpg)
 
@@ -104,6 +104,32 @@ PostgreSQL schema reference for the production **Neon PostgreSQL** database.
 | id | character varying(64) | no | PK | |
 | user_id | character varying(64) | no | FK | public.users.id |
 | restaurant_id | character varying(16) | no | FK | public.restaurants.id |
+| created_at | timestamp with time zone | no | | |
+
+### `public.group_orders` *(added in `0002_group_orders`)*
+
+| Column | Type | Nullable | Key | References |
+| --- | --- | --- | --- | --- |
+| id | character varying(64) | no | PK | |
+| share_code | character varying(32) | no | unique | |
+| host_user_id | character varying(64) | no | FK | public.users.id |
+| restaurant_id | character varying(16) | no | FK | public.restaurants.id |
+| title | character varying(120) | no | | |
+| status | character varying(20) | no | CHECK (`OPEN`/`LOCKED`/`CANCELLED`) | |
+| expires_at | timestamp with time zone | no | | |
+| created_at | timestamp with time zone | no | | |
+| updated_at | timestamp with time zone | no | | |
+
+### `public.group_order_items` *(added in `0002_group_orders`)*
+
+| Column | Type | Nullable | Key | References |
+| --- | --- | --- | --- | --- |
+| id | character varying(64) | no | PK | |
+| group_order_id | character varying(64) | no | FK | public.group_orders.id |
+| participant_name | character varying(80) | no | | |
+| dish_id | character varying(16) | no | FK | public.dishes.id |
+| quantity | integer | no | CHECK (`1..20`) | |
+| unit_price_snapshot | integer | no | | |
 | created_at | timestamp with time zone | no | | |
 
 ### `public.guardrail_audit_logs`

@@ -27,5 +27,11 @@ Base prefix: `/api/v1` (except evaluator contract `/api/eval/token` and `/health
 | `POST` | `/api/v1/chat` | Bearer | Streaming Genie SSE turn (supports BYOK headers, word-boundary chunking, deterministic `view_cart`/`track_order` fast-paths with real tool traces) |
 | `GET` | `/api/v1/conversations` | Bearer | List user's chat history (up to 50) with `message_count` and timestamps |
 | `GET` / `DELETE` | `/api/v1/conversations/{id}` | Bearer | Fetch messages (`/messages`) or delete conversation (`404` on cross-user) |
+| `POST` / `GET` | `/api/v1/group-orders` | Bearer | Create or list caller's shareable group orders |
+| `GET` | `/api/v1/group-orders/{code}` | Public | View shared group order menu & participant bag (zero host PII) |
+| `POST` | `/api/v1/group-orders/{code}/items` | Public | Friend adds dish with `participant_name`, `dish_id`, `quantity` |
+| `DELETE` | `/api/v1/group-orders/{code}/items/{item_id}` | Public | Remove item while group order is `OPEN` |
+| `POST` | `/api/v1/group-orders/{code}/import-to-cart` | Bearer (host) | Merge items into host cart via `commerce.add_to_cart()` guardrails |
+| `POST` | `/api/v1/group-orders/{code}/cancel` | Bearer (host) | Cancel group order |
 
 > **Client-side integrations (no backend endpoint):** Voice ordering uses the browser Web Speech API (`SpeechRecognition` / `speechSynthesis`), and optional weather suggestions query `https://api.open-meteo.com/v1/forecast` directly from the browser using `profile.lat` / `profile.lng`.

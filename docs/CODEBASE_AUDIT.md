@@ -24,13 +24,14 @@
 | Concurrent double-order, double-cancel & `StaleDataError` | Atomic CAS `UPDATE` + `409 CART_MODIFIED` (`test_edge_cases.py`) |
 | Silent restaurant switch & duplicate-order loop | `replace_cart_if_different_restaurant` guarded; `LATEST ORDER` context + duplicate-order guard (`genie.py`) |
 | Neon Postgres latency bottleneck | 45s SHA-256 token cache + 5-min `last_used_at` throttle + 120s city catalog & menu cache + bounded asyncpg pool (`GET /profile`: `1,199 ms → 37 ms`, `GET /restaurants`: `3,324 ms → 38 ms`) |
-| `mypy` type errors (was 20 errors) | `uv run mypy app` → **`Success: no issues found in 25 source files`** |
+| `mypy` type errors (was 20 errors) | `uv run mypy app` → **`Success: no issues found in 26 source files`** |
 | Manual food ordering, chat history & profile management | Extracted `BrandMark`, `LandingPage` (`/`), `utils/router.ts` (auth-guarded History API routes: `/`, `/login`, `/signup`, `/sandbox`, `/app/*`), `Sidebar`, `ChatHistoryView` (search/open/delete), `RestaurantsView` (`Home`, `Restaurants`, `Favourites`), `OrdersView`, `LiveOrderCard`, `McpTokenModal`, `ProfileView` (editable name, preferences & Argon2id password change) |
 | Customer-facing `Step Sim` controls removed | Removed from `LiveOrderCard.tsx` and `OrdersView.tsx`; orders advance automatically via the backend simulator (`POST /api/v1/simulator/tick` stays available strictly for authorized testing/admin) |
 | Deployment configuration blueprints | Added `docker-compose.prod.yml` + `deploy/Caddyfile` (Oracle Cloud Always Free VM), `render.yaml` (backend Docker Blueprint), and `frontend/vercel.json` (SPA rewrites + security headers) |
 | Agent quality: streaming latency, transient retry & fast-paths | Word-boundary SSE chunking in `_stream_text_sse()`, shared pooled `httpx.AsyncClient` + exponential-backoff retries on `429`/`5xx`/timeouts in `llm.py`, deterministic `view_cart`/`track_order` fast-paths with real tool traces, `"unavailable"` provider telemetry fallback, and tighter prompt chaining (`test_agent_quality.py`, `31/31` pytest passing) |
-| Voice ordering & weather suggestions | Added `useVoice.ts` (Web Speech API mic input & TTS playback) and `useWeather.ts` (no-key Open-Meteo city weather chips) in `frontend/src/hooks/` — zero new API keys, zero backend changes, graceful fallback when unsupported/offline (`npm run build` passed, `1,610` modules) |
-| Documentation consolidation | All 11 docs organized neatly under `docs/`; `README.md` at repo root |
+| Group orders via shared link | Added `group_orders` + `group_order_items` (`0002_group_orders.py`), public `/group/:code` UI (`GroupOrderPage.tsx`), Live Cart share button, and host-only guardrail-enforced import-to-cart (`test_group_orders.py`, `34/34` pytest passing) |
+| Voice ordering & weather suggestions | Added `useVoice.ts` (Web Speech API mic input & TTS playback) and `useWeather.ts` (no-key Open-Meteo city weather chips) in `frontend/src/hooks/` — zero new API keys, zero backend changes, graceful fallback when unsupported/offline (`npm run build` passed, `1,611` modules) |
+| Documentation consolidation | All 12 docs organized neatly under `docs/`; `README.md` at repo root |
 
 ---
 
