@@ -7,10 +7,16 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Cloud,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
   KeyRound,
   Loader2,
   LogOut,
   Menu,
+  Mic,
+  MicOff,
   Minus,
   PackageCheck,
   Plus,
@@ -18,9 +24,12 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Sun,
   Terminal,
   Trash2,
   Truck,
+  Volume2,
+  VolumeX,
   X,
   XCircle,
 } from 'lucide-react';
@@ -45,6 +54,8 @@ import {
   useCart,
   useChat,
   useOrders,
+  useVoice,
+  useWeather,
 } from './hooks';
 import {
   authTabToPath,
@@ -129,6 +140,26 @@ export default function App() {
     setSending,
     resetChatState,
   } = useChat(token, userId);
+  const {
+    recognitionSupported,
+    synthesisSupported,
+    listening,
+    voiceError,
+    setVoiceError,
+    speakEnabled,
+    speakingId,
+    startListening,
+    stopListening,
+    speak,
+    stopSpeaking,
+    toggleSpeakEnabled,
+  } = useVoice();
+  const weather = useWeather(
+    profile?.lat,
+    profile?.lng,
+    profile?.diet ?? 'veg',
+    profile?.default_budget_inr ?? 500
+  );
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
@@ -555,6 +586,7 @@ export default function App() {
 
     const userMsg: ChatMessage = { id: `u_${Date.now()}`, role: 'user', content: trimmed };
     const assistantId = `a_${Date.now()}`;
+    let streamedAssistantText = '';
     const assistantMsg: ChatMessage = {
       id: assistantId,
       role: 'assistant',
@@ -579,10 +611,12 @@ export default function App() {
           onMeta: (cid) => {
             setConversationId(cid);
           },
-          onText: (delta) =>
+          onText: (delta) => {
+            streamedAssistantText += delta;
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + delta } : m))
-            ),
+            );
+          },
           onToolStart: (entry) =>
             setMessages((prev) =>
               prev.map((m) =>
@@ -619,14 +653,18 @@ export default function App() {
                   : m
               )
             ),
-          onDone: (meta) =>
+          onDone: (meta) => {
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
                   ? { ...m, provider: meta.provider, latency_ms: meta.latency_ms }
                   : m
               )
-            ),
+            );
+            if (speakEnabled && streamedAssistantText.trim()) {
+              speak(streamedAssistantText, assistantId);
+            }
+          },
         },
         clientApiKeys
       );
@@ -1226,6 +1264,31 @@ export default function App() {
                 </p>
 
                 <div className="flex flex-wrap justify-center gap-2.5 mt-8">
+                  {weather && (() => {
+                    const WeatherIcon =
+                      weather.kind === 'rain'
+                        ? CloudRain
+                        : weather.kind === 'storm'
+                          ? CloudLightning
+                          : weather.kind === 'fog'
+                            ? CloudFog
+                            : weather.kind === 'cloud'
+                              ? Cloud
+                              : Sun;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => sendMessage(weather.suggestionPrompt)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-[#74a4e4]/60 bg-[#f0f4f9] hover:bg-[#e8eef7] hover:border-[#0d55d4] text-xs font-medium text-[#07327c] transition cursor-pointer"
+                        title={`Live weather via Open-Meteo: ${weather.conditionLabel}, ${weather.temperatureC}°C`}
+                      >
+                        <WeatherIcon className="h-3.5 w-3.5 text-[#0d55d4] shrink-0" />
+                        <span>
+                          {weather.temperatureC}°C · {weather.conditionLabel} — {weather.suggestionTitle}
+                        </span>
+                      </button>
+                    );
+                  })()}
                   {QUICK_PROMPTS.map((qp) => (
                     <button
                       key={qp}
@@ -1416,7 +1479,37 @@ export default function App() {
                     <BrandMark size="sm" />
                     <div className="min-w-0 text-[15px] leading-relaxed text-[#1f1f1f]">
                       {msg.content ? (
-                        <SimpleMarkdown content={msg.content} />
+                        <>
+                          <SimpleMarkdown content={msg.content} />
+                          {synthesisSupported && (
+                            <div className="mt-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  speakingId === msg.id
+                                    ? stopSpeaking()
+                                    : speak(msg.content, msg.id)
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium text-[#5f6368] hover:text-[#0d55d4] hover:bg-[#f0f4f9] transition cursor-pointer"
+                                aria-label={
+                                  speakingId === msg.id ? 'Stop reading reply' : 'Read reply aloud'
+                                }
+                              >
+                                {speakingId === msg.id ? (
+                                  <>
+                                    <VolumeX className="h-3 w-3 text-[#0d55d4]" />
+                                    <span className="text-[#0d55d4]">Stop</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="h-3 w-3" />
+                                    <span>Listen</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
+                        </>
                       ) : sending ? (
                         <span className="text-[#5f6368] animate-pulse">Thinking…</span>
                       ) : (
@@ -1434,20 +1527,101 @@ export default function App() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (listening) stopListening();
+              setVoiceError(null);
               sendMessage(input);
             }}
             className="px-6 pb-5 pt-2 bg-white"
           >
-            <div className="max-w-3xl mx-auto flex items-center gap-2 rounded-[50px] border border-[#e0e3e7] bg-[#f8fafd] focus-within:bg-white focus-within:border-[#74a4e4] focus-within:shadow-md pl-5 pr-2 py-2 transition">
+            {weather && messages.length > 0 && (
+              <div className="max-w-3xl mx-auto mb-2 flex justify-start">
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => sendMessage(weather.suggestionPrompt)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#e0e3e7] bg-[#f8fafd] hover:bg-[#f0f4f9] hover:border-[#74a4e4] text-[11px] font-medium text-[#5f6368] hover:text-[#07327c] transition cursor-pointer disabled:opacity-50"
+                  title={`Live weather via Open-Meteo (${profile?.city ?? 'your city'})`}
+                >
+                  {weather.kind === 'rain' ? (
+                    <CloudRain className="h-3 w-3 text-[#0d55d4]" />
+                  ) : weather.kind === 'storm' ? (
+                    <CloudLightning className="h-3 w-3 text-[#0d55d4]" />
+                  ) : weather.kind === 'fog' ? (
+                    <CloudFog className="h-3 w-3 text-[#0d55d4]" />
+                  ) : weather.kind === 'cloud' ? (
+                    <Cloud className="h-3 w-3 text-[#0d55d4]" />
+                  ) : (
+                    <Sun className="h-3 w-3 text-[#0d55d4]" />
+                  )}
+                  <span>
+                    {weather.temperatureC}°C · {weather.conditionLabel} · {weather.suggestionTitle}
+                  </span>
+                </button>
+              </div>
+            )}
+            <div className="max-w-3xl mx-auto flex items-center gap-1.5 rounded-[50px] border border-[#e0e3e7] bg-[#f8fafd] focus-within:bg-white focus-within:border-[#74a4e4] focus-within:shadow-md pl-5 pr-2 py-2 transition">
               <input
                 id="chat-input"
                 name="message"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={sending}
-                placeholder="Ask Genie to find dishes, edit your cart, or order…"
-                className="flex-1 bg-transparent text-sm text-[#1f1f1f] placeholder:text-[#828485] outline-none disabled:opacity-60"
+                placeholder={
+                  listening
+                    ? 'Listening… speak your order'
+                    : 'Ask Genie to find dishes, edit your cart, or order…'
+                }
+                className="flex-1 bg-transparent text-sm text-[#1f1f1f] placeholder:text-[#828485] outline-none disabled:opacity-60 min-w-0"
               />
+              {synthesisSupported && (
+                <button
+                  type="button"
+                  onClick={toggleSpeakEnabled}
+                  aria-label={speakEnabled ? 'Mute Genie voice replies' : 'Speak Genie replies aloud'}
+                  aria-pressed={speakEnabled}
+                  title={speakEnabled ? 'Auto-speak replies: ON' : 'Auto-speak replies: OFF'}
+                  className={`h-9 w-9 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
+                    speakEnabled
+                      ? 'bg-[#0d55d4]/10 text-[#0d55d4]'
+                      : 'text-[#5f6368] hover:bg-[#f0f4f9] hover:text-[#1f1f1f]'
+                  }`}
+                >
+                  {speakEnabled ? (
+                    <Volume2 className="h-4 w-4" />
+                  ) : (
+                    <VolumeX className="h-4 w-4" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={sending || !recognitionSupported}
+                onClick={() => {
+                  if (listening) {
+                    stopListening();
+                  } else {
+                    startListening((transcript) => {
+                      if (transcript) setInput(transcript);
+                    });
+                  }
+                }}
+                aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+                aria-pressed={listening}
+                title={
+                  !recognitionSupported
+                    ? 'Voice input requires a browser supporting Web Speech API (Chrome/Edge)'
+                    : listening
+                      ? 'Listening… click to stop'
+                      : 'Voice order (English / Hinglish)'
+                }
+                className={`h-9 w-9 rounded-full flex items-center justify-center transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${
+                  listening
+                    ? 'bg-red-500 text-white animate-pulse'
+                    : 'text-[#5f6368] hover:bg-[#f0f4f9] hover:text-[#0d55d4]'
+                }`}
+              >
+                {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              </button>
               <button
                 type="submit"
                 disabled={sending || !input.trim()}
@@ -1462,7 +1636,15 @@ export default function App() {
               </button>
             </div>
             <p className="max-w-3xl mx-auto text-center text-[11px] text-[#828485] mt-2">
-              Always review your order preview before placing.
+              {voiceError ? (
+                <span className="text-[#b3261e] font-medium">{voiceError}</span>
+              ) : listening ? (
+                <span className="text-[#0d55d4] font-medium">
+                  Listening… tap the mic or send when finished.
+                </span>
+              ) : (
+                'Always review your order preview before placing.'
+              )}
             </p>
           </form>
         </main>

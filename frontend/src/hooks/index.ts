@@ -14,3 +14,6 @@ export {
   filterRestorableMessages,
   loadSavedMessages,
 } from './useChat';
+export { useVoice, stripMarkdownForSpeech } from './useVoice';
+export { useWeather } from './useWeather';
+export type { WeatherSuggestion, WeatherKind } from './useWeather';
